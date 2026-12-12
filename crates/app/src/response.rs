@@ -128,7 +128,7 @@ pub fn show(ui: &mut Ui, tab: &mut Tab) -> bool {
     }
 
     match &out.result {
-        Err(e) => error_view(ui, &p, out, e),
+        Err(e) => error_view(ui, &p, out, e, *tab_id),
         Ok(resp) => {
             if tui.response_pane == ResponsePane::Console && out.console.is_empty() {
                 tui.response_pane = ResponsePane::Body;
@@ -140,10 +140,10 @@ pub fn show(ui: &mut Ui, tab: &mut Tab) -> bool {
                     body_pane(ui, &p, &mut vs, resp, *generation, *tab_id, &mut tui.pretty_cache, id);
                     tui.raw_response = vs.mode == BodyMode::Raw;
                 }
-                ResponsePane::Headers => headers_pane(ui, &p, resp),
-                ResponsePane::Cookies => cookies_pane(ui, &p, resp),
-                ResponsePane::Tests => tests_pane(ui, &p, &mut vs, out),
-                ResponsePane::Console => console_pane(ui, &p, out),
+                ResponsePane::Headers => headers_pane(ui, &p, resp, *tab_id),
+                ResponsePane::Cookies => cookies_pane(ui, &p, resp, *tab_id),
+                ResponsePane::Tests => tests_pane(ui, &p, &mut vs, out, *tab_id),
+                ResponsePane::Console => console_pane(ui, &p, out, *tab_id),
             }
         }
     }
@@ -243,8 +243,8 @@ fn error_tips(kind: ErrorKind) -> &'static [&'static str] {
     }
 }
 
-fn error_view(ui: &mut Ui, p: &Palette, out: &PipelineOutput, e: &ProtocolError) {
-    egui::ScrollArea::vertical().id_salt("resp_error").auto_shrink([false, false]).show(ui, |ui| {
+fn error_view(ui: &mut Ui, p: &Palette, out: &PipelineOutput, e: &ProtocolError, tab_id: uuid::Uuid) {
+    egui::ScrollArea::vertical().id_salt(("resp_error", tab_id)).auto_shrink([false, false]).show(ui, |ui| {
         ui.add_space(20.0);
         let width = ui.available_width().min(620.0);
         let pad = ((ui.available_width() - width) / 2.0).max(0.0);
@@ -753,8 +753,8 @@ fn table_row(ui: &mut Ui, p: &Palette, widths: &[f32], cells: &[String], header:
     }
 }
 
-fn headers_pane(ui: &mut Ui, p: &Palette, resp: &HttpResponse) {
-    egui::ScrollArea::vertical().id_salt("resp_headers").auto_shrink([false, false]).show(ui, |ui| {
+fn headers_pane(ui: &mut Ui, p: &Palette, resp: &HttpResponse, tab_id: uuid::Uuid) {
+    egui::ScrollArea::vertical().id_salt(("resp_headers", tab_id)).auto_shrink([false, false]).show(ui, |ui| {
         if resp.headers.is_empty() {
             ui.label(RichText::new("No headers were returned.").color(p.text_faint));
             return;
@@ -764,8 +764,8 @@ fn headers_pane(ui: &mut Ui, p: &Palette, resp: &HttpResponse) {
     });
 }
 
-fn cookies_pane(ui: &mut Ui, p: &Palette, resp: &HttpResponse) {
-    egui::ScrollArea::both().id_salt("resp_cookies").auto_shrink([false, false]).show(ui, |ui| {
+fn cookies_pane(ui: &mut Ui, p: &Palette, resp: &HttpResponse, tab_id: uuid::Uuid) {
+    egui::ScrollArea::both().id_salt(("resp_cookies", tab_id)).auto_shrink([false, false]).show(ui, |ui| {
         if resp.cookies.is_empty() {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
@@ -853,7 +853,7 @@ fn test_rows(ui: &mut Ui, p: &Palette, out: &PipelineOutput, filter: TestFilter)
     }
 }
 
-fn tests_pane(ui: &mut Ui, p: &Palette, vs: &mut ViewState, out: &PipelineOutput) {
+fn tests_pane(ui: &mut Ui, p: &Palette, vs: &mut ViewState, out: &PipelineOutput, tab_id: uuid::Uuid) {
     if out.tests.is_empty() {
         ui.add_space(12.0);
         ui.vertical_centered(|ui| {
@@ -880,7 +880,7 @@ fn tests_pane(ui: &mut Ui, p: &Palette, vs: &mut ViewState, out: &PipelineOutput
         );
     });
     ui.add_space(2.0);
-    egui::ScrollArea::vertical().id_salt("resp_tests").auto_shrink([false, false]).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt(("resp_tests", tab_id)).auto_shrink([false, false]).show(ui, |ui| {
         test_rows(ui, p, out, vs.test_filter);
     });
 }
@@ -907,8 +907,8 @@ fn console_lines(ui: &mut Ui, p: &Palette, out: &PipelineOutput) {
     }
 }
 
-fn console_pane(ui: &mut Ui, p: &Palette, out: &PipelineOutput) {
-    egui::ScrollArea::vertical().id_salt("resp_console").auto_shrink([false, false]).show(ui, |ui| {
+fn console_pane(ui: &mut Ui, p: &Palette, out: &PipelineOutput, tab_id: uuid::Uuid) {
+    egui::ScrollArea::vertical().id_salt(("resp_console", tab_id)).auto_shrink([false, false]).show(ui, |ui| {
         console_lines(ui, p, out);
     });
 }
@@ -961,7 +961,10 @@ fn tag_name(tag: &str) -> String {
 fn pretty_html(text: &str) -> String {
     let mut out = String::new();
     let mut depth: usize = 0;
-    let mut rest = text.trim();
+    let text = text.trim();
+    // Lowercased once (same byte offsets: ASCII-only lowercasing) to find closing script/style tags.
+    let lower = text.to_ascii_lowercase();
+    let mut rest = text;
     let indent = |out: &mut String, depth: usize, s: &str| {
         out.push_str(&"  ".repeat(depth));
         out.push_str(s);
@@ -984,7 +987,10 @@ fn pretty_html(text: &str) -> String {
         rest = &rest[start + end + 1..];
         let name = tag_name(tag);
         if tag.starts_with("</") {
-            depth = depth.saturating_sub(1);
+            // A stray closing tag of a void element (`</br>`) never opened a level.
+            if !VOID_TAGS.contains(&name.as_str()) {
+                depth = depth.saturating_sub(1);
+            }
             indent(&mut out, depth, tag);
         } else if tag.starts_with("<!")
             || tag.starts_with("<?")
@@ -993,11 +999,15 @@ fn pretty_html(text: &str) -> String {
         {
             indent(&mut out, depth, tag);
         } else if name == "script" || name == "style" {
+            // Opens a level like any other element (its closing tag decrements it), but the body
+            // is copied line by line instead of being parsed as markup.
             indent(&mut out, depth, tag);
+            depth += 1;
             let close = format!("</{name}");
-            let body_end = rest.to_ascii_lowercase().find(&close).unwrap_or(rest.len());
+            let offset = text.len() - rest.len();
+            let body_end = lower[offset..].find(&close).unwrap_or(rest.len());
             for line in rest[..body_end].lines().map(str::trim).filter(|l| !l.is_empty()) {
-                indent(&mut out, depth + 1, line);
+                indent(&mut out, depth, line);
             }
             rest = &rest[body_end..];
         } else {
@@ -1161,6 +1171,15 @@ mod tests {
     fn pretty_html_handles_void_elements() {
         let out = pretty_html("<div><br><img src=x><p>hi</p></div>");
         assert_eq!(out, "<div>\n  <br>\n  <img src=x>\n  <p>\n    hi\n  </p>\n</div>\n");
+    }
+
+    #[test]
+    fn pretty_html_keeps_depth_balanced_around_scripts() {
+        let out = pretty_html("<head><SCRIPT>a<b;\n c()</SCRIPT><style></style></head><p>x</br></p>");
+        assert_eq!(
+            out,
+            "<head>\n  <SCRIPT>\n    a<b;\n    c()\n  </SCRIPT>\n  <style>\n  </style>\n</head>\n<p>\n  x\n  </br>\n</p>\n"
+        );
     }
 
     #[test]
