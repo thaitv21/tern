@@ -1,18 +1,29 @@
-//! Left sidebar: collections tree, history and environments.
+//! Left sidebar (Postman style): collections tree, environments and history.
+//!
+//! Rows are custom drawn (28px high, full-width hover, 14px indent per level) with a "⋯" button
+//! on hover that opens the same menu as a right-click.
 
+use crate::dialogs::Dialog;
 use crate::state::{AppState, SidebarSection, SidebarState};
 use crate::tab::TabSource;
-use crate::widgets::badge;
-use chrono::Local;
-use egui::{RichText, Ui};
+use crate::theme::{self, Palette, pal};
+use chrono::{Datelike, Local};
+use egui::{Align, Color32, Id, Layout, Popup, Rect, Response, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use postman_core::model::*;
 use uuid::Uuid;
+
+const ROW_H: f32 = 28.0;
+const INDENT: f32 = 14.0;
 
 #[derive(Debug, Clone)]
 pub enum SideAction {
     Open(Uuid, Uuid),
     NewRequest(Uuid, Option<Uuid>, Protocol),
     NewFolder(Uuid, Option<Uuid>),
+    /// Open the "REST resource (CRUD)" generator for a collection / folder.
+    RestResource(Uuid, Option<Uuid>),
+    /// Start inline rename of a collection, folder or request.
+    StartRename(Uuid, String),
     Rename(Uuid, String),
     Duplicate(Uuid),
     Delete(Uuid, String),
@@ -23,6 +34,8 @@ pub enum SideAction {
     NewCollection,
     Import,
     OpenHistory(Uuid),
+    /// Open a history entry as a draft and ask where to save it.
+    SaveHistory(Uuid),
     DeleteHistory(Uuid),
     ClearHistory,
     SetActiveEnv(Option<Uuid>),
@@ -32,60 +45,248 @@ pub enum SideAction {
     DeleteEnv(Uuid, String),
     ExportEnv(Uuid),
     EditGlobals,
+    /// Set (or clear) the active environment of a collection.
+    SetCollectionEnv(Uuid, Option<Uuid>),
+    NewCollectionEnv(Uuid),
+    EditCollectionEnv(Uuid, Uuid),
+    DuplicateCollectionEnv(Uuid, Uuid),
+    DeleteCollectionEnv(Uuid, Uuid),
 }
+
+type Actions = Vec<SideAction>;
+/// Menu body shared by the right-click menu and the "⋯" button.
+type MenuFn<'a> = &'a mut dyn FnMut(&mut Ui, &mut Actions);
+/// Right-aligned row content; the bool tells whether the row is hovered.
+type TrailingFn<'a> = &'a mut dyn FnMut(&mut Ui, bool, &mut Actions);
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
     let mut actions = vec![];
-    ui.horizontal(|ui| {
-        let s = &mut state.sidebar.section;
-        ui.selectable_value(s, SidebarSection::Collections, "Collections");
-        ui.selectable_value(s, SidebarSection::Environments, "Environments");
-        ui.selectable_value(s, SidebarSection::History, "History");
-    });
-    ui.separator();
-    let active_source = state.tabs.get(state.active).and_then(|t| t.source);
-    match state.sidebar.section {
-        SidebarSection::Collections => {
-            ui.horizontal(|ui| {
-                if ui.button("+").on_hover_text("New collection").clicked() {
-                    actions.push(SideAction::NewCollection);
-                }
-                if ui.button("Import").clicked() {
-                    actions.push(SideAction::Import);
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.sidebar.filter)
-                        .hint_text("🔍 Filter")
-                        .desired_width(f32::INFINITY),
-                );
-            });
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical().id_salt("tree").auto_shrink([false, false]).show(ui, |ui| {
-                if state.workspace.collections.is_empty() {
-                    ui.weak("No collections yet. Create one with + or import a Postman collection.");
-                }
-                for c in &state.workspace.collections {
-                    collection_node(ui, c, &mut state.sidebar, active_source, &mut actions);
-                }
-            });
-        }
-        SidebarSection::History => history(ui, state, &mut actions),
+    let section = state.sidebar.section;
+    header(ui, section, &mut actions);
+    search_field(ui, &mut state.sidebar.filter, section);
+    ui.add_space(6.0);
+    theme::hline(ui);
+    match section {
+        SidebarSection::Collections => collections(ui, state, &mut actions),
         SidebarSection::Environments => environments(ui, state, &mut actions),
+        SidebarSection::History => history(ui, state, &mut actions),
     }
     apply(state, actions);
 }
 
-fn item_matches(item: &Item, f: &str) -> bool {
-    match item {
-        Item::Request(r) => r.name.to_lowercase().contains(f) || r.kind.target().to_lowercase().contains(f),
-        Item::Folder(fd) => fd.name.to_lowercase().contains(f) || fd.items.iter().any(|i| item_matches(i, f)),
+// ---------------------------------------------------------------------------------------------
+// Header, search and shared row widget
+
+fn header(ui: &mut Ui, section: SidebarSection, actions: &mut Actions) {
+    let p = pal(ui);
+    let title = match section {
+        SidebarSection::Collections => "Collections",
+        SidebarSection::Environments => "Environments",
+        SidebarSection::History => "History",
+    };
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).strong().size(14.0).color(p.text));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            match section {
+                SidebarSection::Collections => {
+                    if theme::icon_button(ui, "+", "New collection").clicked() {
+                        actions.push(SideAction::NewCollection);
+                    }
+                    if ui
+                        .add(small_button(ui, "Import"))
+                        .on_hover_text("Import a collection, OpenAPI or cURL")
+                        .clicked()
+                    {
+                        actions.push(SideAction::Import);
+                    }
+                }
+                SidebarSection::Environments => {
+                    if theme::icon_button(ui, "+", "New environment").clicked() {
+                        actions.push(SideAction::NewEnv);
+                    }
+                    if ui.add(small_button(ui, "Import")).on_hover_text("Import a Postman environment").clicked() {
+                        actions.push(SideAction::Import);
+                    }
+                }
+                SidebarSection::History => {
+                    if link(ui, "Clear all", p.text_muted).on_hover_text("Delete all history entries").clicked() {
+                        actions.push(SideAction::ClearHistory);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn search_field(ui: &mut Ui, filter: &mut String, section: SidebarSection) {
+    let hint = match section {
+        SidebarSection::Collections => "🔍  Search collections",
+        SidebarSection::Environments => "🔍  Search environments",
+        SidebarSection::History => "🔍  Search history",
+    };
+    let w = ui.available_width();
+    ui.add_sized([w, 26.0], egui::TextEdit::singleline(filter).hint_text(hint).margin(vec2(8.0, 4.0)).desired_width(w));
+}
+
+/// Small neutral button (Import, Set active).
+fn small_button(ui: &Ui, text: &str) -> egui::Button<'static> {
+    let p = pal(ui);
+    egui::Button::new(RichText::new(text.to_string()).size(11.5).color(p.text))
+        .fill(p.button)
+        .stroke(Stroke::NONE)
+        .corner_radius(4)
+        .min_size(vec2(0.0, 20.0))
+}
+
+/// Frameless text link with hover underline-free highlight.
+fn link(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    let p = pal(ui);
+    let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).sense(Sense::click()));
+    if r.hovered() {
+        ui.painter().text(
+            r.rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::proportional(12.0),
+            p.text,
+        );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r
+}
+
+/// Fixed-width glyph cell (chevrons, icons, check marks).
+fn glyph(ui: &mut Ui, text: &str, color: Color32, width: f32, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
+    if !text.is_empty() {
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(size), color);
     }
 }
 
-/// Inline rename field; returns Some(new name) when committed.
+fn name_label(ui: &mut Ui, text: RichText) {
+    ui.add(egui::Label::new(text).truncate());
+}
+
+/// Muted small-caps group header ("WORKSPACE ENVIRONMENTS", "TODAY", ...).
+fn group_header(ui: &mut Ui, text: &str) {
+    let p = pal(ui);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(RichText::new(text.to_uppercase()).size(10.5).color(p.text_muted));
+    });
+    ui.add_space(2.0);
+}
+
+/// Faint one-line hint inside the tree (e.g. "This folder is empty").
+fn faint_row(ui: &mut Ui, indent: f32, add: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 24.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.add_space(8.0 + indent);
+        add(ui);
+    });
+}
+
+struct RowSpec {
+    id: Id,
+    indent: f32,
+    selected: bool,
+}
+
+/// One custom-drawn sidebar row. `content` lays out left-to-right in the row; `trailing` is laid
+/// out right-to-left before the "⋯" button; `menu` is shown on right-click and from "⋯".
+fn row<R>(
+    ui: &mut Ui,
+    actions: &mut Actions,
+    spec: RowSpec,
+    content: impl FnOnce(&mut Ui, &mut Actions) -> R,
+    trailing: Option<TrailingFn<'_>>,
+    menu: Option<MenuFn<'_>>,
+) -> (Response, R) {
+    let p = pal(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let resp = ui.interact(rect, spec.id, Sense::click());
+    let dots_popup = spec.id.with("dots-menu");
+    let menu_open = menu.is_some() && (Popup::is_id_open(ui.ctx(), dots_popup) || resp.context_menu_opened());
+    let hovered = ui.rect_contains_pointer(rect);
+    let fill = if spec.selected {
+        p.selected
+    } else if hovered || menu_open {
+        p.hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, 0.0, fill);
+    }
+
+    let show_dots = menu.is_some() && (hovered || menu_open);
+    let mut right = rect.right() - if show_dots { 32.0 } else { 8.0 };
+    if let Some(trailing) = trailing {
+        let area = Rect::from_min_max(pos2(rect.left() + spec.indent + 40.0, rect.top()), pos2(right, rect.bottom()));
+        let mut t = ui.new_child(
+            UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)).id_salt(spec.id.with("trail")),
+        );
+        t.spacing_mut().item_spacing.x = 6.0;
+        trailing(&mut t, hovered || menu_open, actions);
+        let used = t.min_rect().width();
+        if used > 0.5 {
+            right -= used + 6.0;
+        }
+    }
+
+    let inner = Rect::from_min_max(
+        pos2(rect.left() + 8.0 + spec.indent, rect.top()),
+        pos2(right.max(rect.left()), rect.bottom()),
+    );
+    let mut child = ui.new_child(
+        UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)).id_salt(spec.id.with("content")),
+    );
+    child.spacing_mut().item_spacing.x = 6.0;
+    child.shrink_clip_rect(inner);
+    let out = content(&mut child, actions);
+
+    if let Some(menu) = menu {
+        if show_dots {
+            let r = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(26.0, 24.0));
+            let mut c = ui.new_child(UiBuilder::new().max_rect(r).id_salt(spec.id.with("dots")));
+            let b = theme::icon_button(&mut c, "⋯", "More actions");
+            Popup::menu(&b).id(dots_popup).show(|ui| {
+                ui.set_min_width(200.0);
+                menu(ui, actions)
+            });
+        }
+        resp.context_menu(|ui| {
+            ui.set_min_width(200.0);
+            menu(ui, actions)
+        });
+    }
+    (resp, out)
+}
+
+fn menu_item(ui: &mut Ui, text: &str) -> bool {
+    let clicked = ui.button(text).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+fn danger_item(ui: &mut Ui, text: &str) -> bool {
+    let p = pal(ui);
+    let clicked = ui.button(RichText::new(text).color(p.danger)).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// Inline rename field; `Some(None)` = cancelled, `Some(Some(name))` = committed.
 fn rename_field(ui: &mut Ui, side: &mut SidebarState) -> Option<Option<String>> {
     let (_, buf) = side.renaming.as_mut()?;
-    let resp = ui.add(egui::TextEdit::singleline(buf).desired_width(ui.available_width() - 8.0));
+    let w = (ui.available_width() - 4.0).max(40.0);
+    let resp = ui.add_sized([w, 22.0], egui::TextEdit::singleline(buf).margin(vec2(4.0, 2.0)));
     if side.rename_focus {
         resp.request_focus();
         side.rename_focus = false;
@@ -99,350 +300,631 @@ fn rename_field(ui: &mut Ui, side: &mut SidebarState) -> Option<Option<String>> 
     None
 }
 
-fn collection_node(
-    ui: &mut Ui,
-    c: &Collection,
-    side: &mut SidebarState,
+/// Draws the rename field when `id` is being renamed; returns true if it did.
+fn rename_in_place(ui: &mut Ui, id: Uuid, side: &mut SidebarState, actions: &mut Actions) -> bool {
+    if side.renaming.as_ref().is_none_or(|(rid, _)| *rid != id) {
+        return false;
+    }
+    if let Some(done) = rename_field(ui, side) {
+        if let Some(name) = done.filter(|n| !n.trim().is_empty()) {
+            actions.push(SideAction::Rename(id, name));
+        }
+        side.renaming = None;
+    }
+    true
+}
+
+fn open_id(item: Uuid) -> Id {
+    Id::unique(("sidebar-open", item))
+}
+
+fn is_open(ui: &Ui, item: Uuid) -> bool {
+    ui.ctx().data_mut(|d| d.get_persisted::<bool>(open_id(item))).unwrap_or(false)
+}
+
+fn set_open(ctx: &egui::Context, item: Uuid, open: bool) {
+    ctx.data_mut(|d| d.insert_persisted(open_id(item), open));
+}
+
+fn empty_state(ui: &mut Ui, title: &str, text: &str, primary: Option<&str>, secondary: Option<&str>) -> (bool, bool) {
+    let p = pal(ui);
+    let mut out = (false, false);
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(title).strong().color(p.text));
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.text_muted)).wrap());
+        ui.add_space(10.0);
+        if let Some(label) = primary {
+            out.0 = ui.add(theme::primary_button(ui, label)).clicked();
+        }
+        if let Some(label) = secondary {
+            ui.add_space(2.0);
+            out.1 = ui.add(theme::secondary_button(ui, label)).clicked();
+        }
+    });
+    out
+}
+
+fn no_results(ui: &mut Ui, filter: &str) {
+    let p = pal(ui);
+    ui.add_space(16.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(format!("No results found for \u{201c}{filter}\u{201d}")).color(p.text_muted));
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Collections
+
+fn item_matches(item: &Item, f: &str) -> bool {
+    match item {
+        Item::Request(r) => r.name.to_lowercase().contains(f) || r.kind.target().to_lowercase().contains(f),
+        Item::Folder(fd) => fd.name.to_lowercase().contains(f) || fd.items.iter().any(|i| item_matches(i, f)),
+    }
+}
+
+fn collection_matches(c: &Collection, f: &str) -> bool {
+    f.is_empty() || c.name.to_lowercase().contains(f) || c.items.iter().any(|i| item_matches(i, f))
+}
+
+struct TreeCtx<'a> {
+    side: &'a mut SidebarState,
     active: Option<TabSource>,
-    actions: &mut Vec<SideAction>,
-) {
-    let f = side.filter.to_lowercase();
-    if !f.is_empty() && !c.name.to_lowercase().contains(&f) && !c.items.iter().any(|i| item_matches(i, &f)) {
+    filter: String,
+}
+
+fn collections(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
+    let active = state.tabs.get(state.active).and_then(|t| t.source);
+    let ws = &state.workspace;
+    let filter = state.sidebar.filter.trim().to_lowercase();
+    let mut tree = TreeCtx { side: &mut state.sidebar, active, filter };
+    egui::ScrollArea::vertical().id_salt("sidebar-tree").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add_space(4.0);
+        if ws.collections.is_empty() {
+            let (create, import) = empty_state(
+                ui,
+                "You don't have any collections",
+                "Collections let you group related requests, making them easier to access and run.",
+                Some("Create Collection"),
+                Some("Import"),
+            );
+            if create {
+                actions.push(SideAction::NewCollection);
+            }
+            if import {
+                actions.push(SideAction::Import);
+            }
+            return;
+        }
+        let mut shown = 0;
+        for c in &ws.collections {
+            if !collection_matches(c, &tree.filter) {
+                continue;
+            }
+            shown += 1;
+            let env_active = ws.collection_env.get(&c.id).copied();
+            collection_node(ui, c, env_active, &mut tree, actions);
+        }
+        if shown == 0 {
+            no_results(ui, &tree.filter);
+        }
+        ui.add_space(12.0);
+    });
+}
+
+fn collection_node(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, tree: &mut TreeCtx, actions: &mut Actions) {
+    let p = pal(ui);
+    let filtering = !tree.filter.is_empty();
+    let open = filtering || is_open(ui, c.id);
+    let side = &mut *tree.side;
+    let (resp, renaming) = row(
+        ui,
+        actions,
+        RowSpec { id: Id::unique(("sidebar-col", c.id)), indent: 0.0, selected: false },
+        |ui, actions| {
+            glyph(ui, if open { "▾" } else { "▸" }, p.text_muted, 10.0, 12.0);
+            glyph(ui, "🗂", p.text_muted, 16.0, 13.0);
+            if rename_in_place(ui, c.id, side, actions) {
+                return true;
+            }
+            name_label(ui, RichText::new(&c.name).strong().color(p.text));
+            false
+        },
+        None,
+        Some(&mut |ui: &mut Ui, actions: &mut Actions| collection_menu(ui, c, env_active, actions)),
+    );
+    if !renaming {
+        if resp.double_clicked() {
+            actions.push(SideAction::EditContainer(c.id, None));
+        } else if resp.clicked() && !filtering {
+            set_open(ui.ctx(), c.id, !open);
+        }
+    }
+    if !open {
         return;
     }
-    let id = ui.make_persistent_id(("col", c.id));
-    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
-    if !f.is_empty() {
-        state.set_open(true);
+    for item in &c.items {
+        item_node(ui, c.id, item, 1, tree, actions);
     }
-    let header = state.show_header(ui, |ui| {
-        if side.renaming.as_ref().is_some_and(|(rid, _)| *rid == c.id) {
-            if let Some(done) = rename_field(ui, side) {
-                if let Some(name) = done {
-                    actions.push(SideAction::Rename(c.id, name));
-                }
-                side.renaming = None;
-            }
-            None
-        } else {
-            let r = ui.add(
-                egui::Label::new(RichText::new(format!("🗀 {}", c.name)).strong())
-                    .sense(egui::Sense::click())
-                    .truncate(),
-            );
-            Some(r)
-        }
-    });
-    let (_toggle, header_inner, _) = header.body(|ui| {
-        for item in &c.items {
-            item_node(ui, c.id, item, side, active, actions, &f);
-        }
-        if c.items.is_empty() {
-            ui.horizontal(|ui| {
-                ui.weak("Empty collection.");
-                if ui.link("Add a request").clicked() {
-                    actions.push(SideAction::NewRequest(c.id, None, Protocol::Http));
-                }
-            });
-        }
-    });
-    if let Some(r) = header_inner.inner {
-        if r.double_clicked() {
-            actions.push(SideAction::EditContainer(c.id, None));
-        } else if r.clicked() {
-            let mut s = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
-            s.toggle(ui);
-            s.store(ui.ctx());
-        }
-        r.context_menu(|ui| {
-            container_menu(ui, c.id, None, actions);
-            ui.separator();
-            if ui.button("✏ Rename").clicked() {
-                side.renaming = Some((c.id, c.name.clone()));
-                side.rename_focus = true;
-                ui.close();
-            }
-            if ui.button("📄 Duplicate").clicked() {
-                actions.push(SideAction::Duplicate(c.id));
-                ui.close();
-            }
-            if ui.button("⬆ Move up").clicked() {
-                actions.push(SideAction::Move(c.id, -1));
-                ui.close();
-            }
-            if ui.button("⬇ Move down").clicked() {
-                actions.push(SideAction::Move(c.id, 1));
-                ui.close();
-            }
-            if ui.button("⬇ Export (Postman v2.1)…").clicked() {
-                actions.push(SideAction::Export(c.id));
-                ui.close();
-            }
-            ui.separator();
-            if ui.button(RichText::new("🗑 Delete").color(egui::Color32::from_rgb(230, 90, 90))).clicked() {
-                actions.push(SideAction::Delete(c.id, c.name.clone()));
-                ui.close();
+    if c.items.is_empty() {
+        faint_row(ui, INDENT, |ui| {
+            ui.label(RichText::new("This collection is empty.").size(12.0).color(p.text_faint));
+            if link(ui, "Add a request", p.info).clicked() {
+                actions.push(SideAction::NewRequest(c.id, None, Protocol::Http));
             }
         });
     }
 }
 
-fn container_menu(ui: &mut Ui, cid: Uuid, folder: Option<Uuid>, actions: &mut Vec<SideAction>) {
-    ui.menu_button("➕ Add request", |ui| {
-        for p in Protocol::ALL {
-            if ui.button(p.label()).clicked() {
-                actions.push(SideAction::NewRequest(cid, folder, p));
-                ui.close();
+fn add_menus(ui: &mut Ui, cid: Uuid, folder: Option<Uuid>, actions: &mut Actions) {
+    ui.menu_button("Add request", |ui| {
+        for proto in Protocol::ALL {
+            if menu_item(ui, proto.label()) {
+                actions.push(SideAction::NewRequest(cid, folder, proto));
             }
         }
     });
-    if ui.button("🗀 Add folder").clicked() {
+    if menu_item(ui, "Add folder") {
         actions.push(SideAction::NewFolder(cid, folder));
-        ui.close();
     }
-    if ui.button("▶ Run…").clicked() {
-        actions.push(SideAction::Run(cid, folder));
-        ui.close();
-    }
-    if ui.button("⚙ Edit (auth, variables, scripts)…").clicked() {
-        actions.push(SideAction::EditContainer(cid, folder));
-        ui.close();
+    if menu_item(ui, "Add REST resource (CRUD)…") {
+        actions.push(SideAction::RestResource(cid, folder));
     }
 }
 
-fn item_node(
-    ui: &mut Ui,
-    cid: Uuid,
-    item: &Item,
-    side: &mut SidebarState,
-    active: Option<TabSource>,
-    actions: &mut Vec<SideAction>,
-    f: &str,
-) {
-    if !f.is_empty() && !item_matches(item, f) {
+fn edit_menus(ui: &mut Ui, id: Uuid, name: &str, actions: &mut Actions) {
+    if menu_item(ui, "Rename") {
+        actions.push(SideAction::StartRename(id, name.to_string()));
+    }
+    if menu_item(ui, "Duplicate") {
+        actions.push(SideAction::Duplicate(id));
+    }
+    if menu_item(ui, "Move up") {
+        actions.push(SideAction::Move(id, -1));
+    }
+    if menu_item(ui, "Move down") {
+        actions.push(SideAction::Move(id, 1));
+    }
+}
+
+fn collection_menu(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, actions: &mut Actions) {
+    let p = pal(ui);
+    add_menus(ui, c.id, None, actions);
+    ui.menu_button("Environments", |ui| {
+        ui.set_min_width(180.0);
+        for e in &c.environments {
+            let active = env_active == Some(e.id);
+            let label = if active { format!("✓  {}", e.name) } else { format!("     {}", e.name) };
+            if menu_item(ui, &label) {
+                actions.push(SideAction::SetCollectionEnv(c.id, Some(e.id)));
+            }
+        }
+        let none = if env_active.is_none() { "✓  No environment" } else { "     No environment" };
+        if ui.button(RichText::new(none).color(p.text_muted)).clicked() {
+            actions.push(SideAction::SetCollectionEnv(c.id, None));
+            ui.close();
+        }
+        ui.separator();
+        if menu_item(ui, "New environment…") {
+            actions.push(SideAction::NewCollectionEnv(c.id));
+        }
+    });
+    ui.separator();
+    if menu_item(ui, "Run collection…") {
+        actions.push(SideAction::Run(c.id, None));
+    }
+    if menu_item(ui, "Edit (auth, variables, scripts, environments)…") {
+        actions.push(SideAction::EditContainer(c.id, None));
+    }
+    ui.separator();
+    edit_menus(ui, c.id, &c.name, actions);
+    if menu_item(ui, "Export (Postman v2.1)…") {
+        actions.push(SideAction::Export(c.id));
+    }
+    ui.separator();
+    if danger_item(ui, "Delete") {
+        actions.push(SideAction::Delete(c.id, c.name.clone()));
+    }
+}
+
+fn folder_menu(ui: &mut Ui, cid: Uuid, fd: &Folder, actions: &mut Actions) {
+    add_menus(ui, cid, Some(fd.id), actions);
+    ui.separator();
+    if menu_item(ui, "Run folder…") {
+        actions.push(SideAction::Run(cid, Some(fd.id)));
+    }
+    if menu_item(ui, "Edit (auth, variables, scripts)…") {
+        actions.push(SideAction::EditContainer(cid, Some(fd.id)));
+    }
+    ui.separator();
+    edit_menus(ui, fd.id, &fd.name, actions);
+    ui.separator();
+    if danger_item(ui, "Delete") {
+        actions.push(SideAction::Delete(fd.id, fd.name.clone()));
+    }
+}
+
+fn request_menu(ui: &mut Ui, cid: Uuid, r: &Request, actions: &mut Actions) {
+    if menu_item(ui, "Open") {
+        actions.push(SideAction::Open(cid, r.id));
+    }
+    ui.separator();
+    edit_menus(ui, r.id, &r.name, actions);
+    ui.separator();
+    if danger_item(ui, "Delete") {
+        actions.push(SideAction::Delete(r.id, r.name.clone()));
+    }
+}
+
+fn item_node(ui: &mut Ui, cid: Uuid, item: &Item, depth: usize, tree: &mut TreeCtx, actions: &mut Actions) {
+    let p = pal(ui);
+    let filtering = !tree.filter.is_empty();
+    if filtering && !item_matches(item, &tree.filter) {
         return;
     }
-    let renaming = side.renaming.as_ref().is_some_and(|(rid, _)| *rid == item.id());
+    let indent = depth as f32 * INDENT;
     match item {
         Item::Request(r) => {
-            let selected = active.is_some_and(|s| s.request == r.id);
-            let resp = ui
-                .horizontal(|ui| {
-                    ui.add_space(14.0);
-                    badge(ui, &r.kind);
-                    if renaming {
-                        if let Some(done) = rename_field(ui, side) {
-                            if let Some(name) = done {
-                                actions.push(SideAction::Rename(r.id, name));
-                            }
-                            side.renaming = None;
-                        }
-                        None
-                    } else {
-                        Some(ui.add(egui::Button::selectable(selected, &r.name).truncate()))
+            let selected = tree.active.is_some_and(|s| s.request == r.id);
+            let side = &mut *tree.side;
+            let (resp, renaming) = row(
+                ui,
+                actions,
+                RowSpec { id: Id::unique(("sidebar-req", r.id)), indent, selected },
+                |ui, actions| {
+                    theme::method_label(ui, &r.kind, 40.0);
+                    if rename_in_place(ui, r.id, side, actions) {
+                        return true;
                     }
-                })
-                .inner;
-            if let Some(resp) = resp {
+                    name_label(ui, RichText::new(&r.name).color(p.text));
+                    false
+                },
+                None,
+                Some(&mut |ui: &mut Ui, actions: &mut Actions| request_menu(ui, cid, r, actions)),
+            );
+            if !renaming {
                 if resp.clicked() {
                     actions.push(SideAction::Open(cid, r.id));
                 }
-                resp.on_hover_text(r.kind.target()).context_menu(|ui| {
-                    if ui.button("Open").clicked() {
-                        actions.push(SideAction::Open(cid, r.id));
-                        ui.close();
-                    }
-                    common_item_menu(ui, item, side, actions);
-                });
+                let target = r.kind.target();
+                if !target.is_empty() {
+                    resp.on_hover_text(target);
+                }
             }
         }
         Item::Folder(fd) => {
-            let id = ui.make_persistent_id(("folder", fd.id));
-            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
-            if !f.is_empty() {
-                state.set_open(true);
-            }
-            let header = state.show_header(ui, |ui| {
-                if renaming {
-                    if let Some(done) = rename_field(ui, side) {
-                        if let Some(name) = done {
-                            actions.push(SideAction::Rename(fd.id, name));
-                        }
-                        side.renaming = None;
+            let open = filtering || is_open(ui, fd.id);
+            let side = &mut *tree.side;
+            let (resp, renaming) = row(
+                ui,
+                actions,
+                RowSpec { id: Id::unique(("sidebar-folder", fd.id)), indent, selected: false },
+                |ui, actions| {
+                    glyph(ui, if open { "▾" } else { "▸" }, p.text_muted, 10.0, 12.0);
+                    glyph(ui, "🗀", p.text_muted, 16.0, 13.0);
+                    if rename_in_place(ui, fd.id, side, actions) {
+                        return true;
                     }
-                    None
-                } else {
-                    Some(ui.add(egui::Label::new(format!("🗁 {}", fd.name)).sense(egui::Sense::click()).truncate()))
+                    name_label(ui, RichText::new(&fd.name).color(p.text));
+                    false
+                },
+                None,
+                Some(&mut |ui: &mut Ui, actions: &mut Actions| folder_menu(ui, cid, fd, actions)),
+            );
+            if !renaming {
+                if resp.double_clicked() {
+                    actions.push(SideAction::EditContainer(cid, Some(fd.id)));
+                } else if resp.clicked() && !filtering {
+                    set_open(ui.ctx(), fd.id, !open);
                 }
-            });
-            let (_, header_inner, _) = header.body(|ui| {
-                for child in &fd.items {
-                    item_node(ui, cid, child, side, active, actions, f);
-                }
-                if fd.items.is_empty() {
-                    ui.weak("Empty folder");
-                }
-            });
-            if let Some(r) = header_inner.inner {
-                if r.clicked() {
-                    let mut s = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
-                    s.toggle(ui);
-                    s.store(ui.ctx());
-                }
-                r.context_menu(|ui| {
-                    container_menu(ui, cid, Some(fd.id), actions);
-                    ui.separator();
-                    common_item_menu(ui, item, side, actions);
+            }
+            if !open {
+                return;
+            }
+            for child in &fd.items {
+                item_node(ui, cid, child, depth + 1, tree, actions);
+            }
+            if fd.items.is_empty() {
+                faint_row(ui, indent + INDENT, |ui| {
+                    ui.label(RichText::new("This folder is empty.").size(12.0).color(p.text_faint));
+                    if link(ui, "Add a request", p.info).clicked() {
+                        actions.push(SideAction::NewRequest(cid, Some(fd.id), Protocol::Http));
+                    }
                 });
             }
         }
     }
 }
 
-fn common_item_menu(ui: &mut Ui, item: &Item, side: &mut SidebarState, actions: &mut Vec<SideAction>) {
-    if ui.button("✏ Rename").clicked() {
-        side.renaming = Some((item.id(), item.name().to_string()));
-        side.rename_focus = true;
-        ui.close();
-    }
-    if ui.button("📄 Duplicate").clicked() {
-        actions.push(SideAction::Duplicate(item.id()));
-        ui.close();
-    }
-    if ui.button("⬆ Move up").clicked() {
-        actions.push(SideAction::Move(item.id(), -1));
-        ui.close();
-    }
-    if ui.button("⬇ Move down").clicked() {
-        actions.push(SideAction::Move(item.id(), 1));
-        ui.close();
-    }
-    ui.separator();
-    if ui.button(RichText::new("🗑 Delete").color(egui::Color32::from_rgb(230, 90, 90))).clicked() {
-        actions.push(SideAction::Delete(item.id(), item.name().to_string()));
-        ui.close();
-    }
+// ---------------------------------------------------------------------------------------------
+// Environments
+
+fn check_mark(ui: &mut Ui, p: &Palette, active: bool) {
+    glyph(ui, if active { "✓" } else { "" }, p.success, 14.0, 12.0);
 }
 
-fn history(ui: &mut Ui, state: &mut AppState, actions: &mut Vec<SideAction>) {
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut state.sidebar.filter)
-                .hint_text("🔍 Filter")
-                .desired_width(ui.available_width() - 60.0),
+fn environments(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
+    let p = pal(ui);
+    let ws = &state.workspace;
+    let filter = state.sidebar.filter.trim().to_lowercase();
+    let matches = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
+    egui::ScrollArea::vertical().id_salt("sidebar-envs").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add_space(4.0);
+
+        // Globals
+        let (resp, _) = row(
+            ui,
+            actions,
+            RowSpec { id: Id::unique("sidebar-globals"), indent: 0.0, selected: false },
+            |ui, _| {
+                glyph(ui, "🌐", p.text_muted, 16.0, 13.0);
+                name_label(ui, RichText::new("Globals").color(p.text));
+            },
+            None,
+            None,
         );
-        if ui.button("Clear").on_hover_text("Clear all history").clicked() {
-            actions.push(SideAction::ClearHistory);
+        if resp.on_hover_text("Variables available in every request").clicked() {
+            actions.push(SideAction::EditGlobals);
         }
-    });
-    let f = state.sidebar.filter.to_lowercase();
-    egui::ScrollArea::vertical().id_salt("history").auto_shrink([false, false]).show(ui, |ui| {
-        let entries = state.history.entries();
-        if entries.is_empty() {
-            ui.weak("Requests you send will appear here.");
+
+        // Workspace environments
+        group_header(ui, "Workspace environments");
+        let active = ws.active_environment;
+        let envs: Vec<&Environment> = ws.environments.iter().filter(|e| matches(&e.name)).collect();
+        if ws.environments.is_empty() {
+            let (create, _) = empty_state(
+                ui,
+                "No environments yet",
+                "An environment is a set of variables you can switch between, e.g. dev and production.",
+                Some("Create Environment"),
+                None,
+            );
+            if create {
+                actions.push(SideAction::NewEnv);
+            }
+        } else if envs.is_empty() {
+            faint_row(ui, 0.0, |ui| {
+                ui.label(RichText::new("No matching environments").size(12.0).color(p.text_faint));
+            });
         }
-        let mut last_day = String::new();
-        for e in entries.iter().rev() {
-            let target = e.request.kind.target();
-            if !f.is_empty() && !target.to_lowercase().contains(&f) && !e.request.name.to_lowercase().contains(&f) {
+        for e in envs {
+            let is_active = active == Some(e.id);
+            let (resp, _) = row(
+                ui,
+                actions,
+                RowSpec { id: Id::unique(("sidebar-env", e.id)), indent: 0.0, selected: false },
+                |ui, _| {
+                    check_mark(ui, &p, is_active);
+                    name_label(ui, RichText::new(&e.name).color(p.text));
+                },
+                Some(&mut |ui: &mut Ui, hovered: bool, actions: &mut Actions| {
+                    if hovered && !is_active && ui.add(small_button(ui, "Set active")).clicked() {
+                        actions.push(SideAction::SetActiveEnv(Some(e.id)));
+                    }
+                }),
+                Some(&mut |ui: &mut Ui, actions: &mut Actions| {
+                    if is_active {
+                        if menu_item(ui, "Deactivate") {
+                            actions.push(SideAction::SetActiveEnv(None));
+                        }
+                    } else if menu_item(ui, "Set active") {
+                        actions.push(SideAction::SetActiveEnv(Some(e.id)));
+                    }
+                    if menu_item(ui, "Edit") {
+                        actions.push(SideAction::EditEnv(e.id));
+                    }
+                    if menu_item(ui, "Duplicate") {
+                        actions.push(SideAction::DuplicateEnv(e.id));
+                    }
+                    if menu_item(ui, "Export (Postman)…") {
+                        actions.push(SideAction::ExportEnv(e.id));
+                    }
+                    ui.separator();
+                    if danger_item(ui, "Delete") {
+                        actions.push(SideAction::DeleteEnv(e.id, e.name.clone()));
+                    }
+                }),
+            );
+            if resp.on_hover_text(format!("{} variables", e.variables.len())).clicked() {
+                actions.push(SideAction::EditEnv(e.id));
+            }
+        }
+
+        // Collection environments
+        group_header(ui, "Collection environments");
+        if ws.collections.is_empty() {
+            faint_row(ui, 0.0, |ui| {
+                ui.label(
+                    RichText::new("Create a collection to add collection environments.").size(12.0).color(p.text_faint),
+                );
+            });
+        }
+        for c in &ws.collections {
+            let col_match = matches(&c.name);
+            let envs: Vec<&Environment> = c.environments.iter().filter(|e| col_match || matches(&e.name)).collect();
+            if !filter.is_empty() && envs.is_empty() && !col_match {
                 continue;
             }
-            let local = e.at.with_timezone(&Local);
-            let day = local.format("%A, %d %b %Y").to_string();
-            if day != last_day {
-                ui.add_space(4.0);
-                ui.weak(RichText::new(&day).small());
-                last_day = day;
+            let cid = c.id;
+            row(
+                ui,
+                actions,
+                RowSpec { id: Id::unique(("sidebar-env-col", cid)), indent: 0.0, selected: false },
+                |ui, _| {
+                    glyph(ui, "🗂", p.text_muted, 16.0, 13.0);
+                    name_label(ui, RichText::new(&c.name).strong().color(p.text_muted));
+                },
+                Some(&mut |ui: &mut Ui, _hovered: bool, actions: &mut Actions| {
+                    if link(ui, "+ New", p.info).on_hover_text("New collection environment").clicked() {
+                        actions.push(SideAction::NewCollectionEnv(cid));
+                    }
+                }),
+                None,
+            );
+            let active_env = ws.collection_env.get(&cid).copied();
+            if c.environments.is_empty() {
+                faint_row(ui, INDENT + 22.0, |ui| {
+                    ui.label(RichText::new("No environments").size(12.0).color(p.text_faint));
+                });
             }
-            let resp = ui
-                .horizontal(|ui| {
-                    badge(ui, &e.request.kind);
-                    let status = match (e.status, &e.error) {
-                        (Some(s), _) => RichText::new(s.to_string()).color(crate::widgets::status_color(s)).small(),
-                        (None, Some(_)) => RichText::new("ERR").color(egui::Color32::from_rgb(230, 90, 90)).small(),
-                        _ => RichText::new("").small(),
-                    };
-                    ui.label(status);
-                    ui.add(egui::Button::selectable(false, target.as_str()).truncate())
-                })
-                .inner;
-            if resp.clicked() {
-                actions.push(SideAction::OpenHistory(e.id));
+            for e in envs {
+                let eid = e.id;
+                let is_active = active_env == Some(eid);
+                let (resp, _) = row(
+                    ui,
+                    actions,
+                    RowSpec { id: Id::unique(("sidebar-col-env", cid, eid)), indent: INDENT, selected: false },
+                    |ui, _| {
+                        check_mark(ui, &p, is_active);
+                        name_label(ui, RichText::new(&e.name).color(p.text));
+                    },
+                    Some(&mut |ui: &mut Ui, hovered: bool, actions: &mut Actions| {
+                        if hovered && !is_active && ui.add(small_button(ui, "Set active")).clicked() {
+                            actions.push(SideAction::SetCollectionEnv(cid, Some(eid)));
+                        }
+                    }),
+                    Some(&mut |ui: &mut Ui, actions: &mut Actions| {
+                        if is_active {
+                            if menu_item(ui, "Deactivate") {
+                                actions.push(SideAction::SetCollectionEnv(cid, None));
+                            }
+                        } else if menu_item(ui, "Set active") {
+                            actions.push(SideAction::SetCollectionEnv(cid, Some(eid)));
+                        }
+                        if menu_item(ui, "Edit") {
+                            actions.push(SideAction::EditCollectionEnv(cid, eid));
+                        }
+                        if menu_item(ui, "Duplicate") {
+                            actions.push(SideAction::DuplicateCollectionEnv(cid, eid));
+                        }
+                        ui.separator();
+                        if danger_item(ui, "Delete") {
+                            actions.push(SideAction::DeleteCollectionEnv(cid, eid));
+                        }
+                    }),
+                );
+                if resp.on_hover_text(format!("{} variables", e.variables.len())).clicked() {
+                    actions.push(SideAction::EditCollectionEnv(cid, eid));
+                }
             }
-            resp.on_hover_text(format!("{} · {} ms", local.format("%H:%M:%S"), e.elapsed_ms)).context_menu(|ui| {
-                if ui.button("Open in new tab").clicked() {
-                    actions.push(SideAction::OpenHistory(e.id));
-                    ui.close();
-                }
-                if ui.button("Delete").clicked() {
-                    actions.push(SideAction::DeleteHistory(e.id));
-                    ui.close();
-                }
-            });
         }
+        ui.add_space(12.0);
     });
 }
 
-fn environments(ui: &mut Ui, state: &mut AppState, actions: &mut Vec<SideAction>) {
-    ui.horizontal(|ui| {
-        if ui.button("+ New").clicked() {
-            actions.push(SideAction::NewEnv);
-        }
-        if ui.button("Import").clicked() {
-            actions.push(SideAction::Import);
-        }
-    });
-    ui.add_space(4.0);
-    if ui.add(egui::Button::selectable(false, "🌐 Globals").truncate()).clicked() {
-        actions.push(SideAction::EditGlobals);
+// ---------------------------------------------------------------------------------------------
+// History
+
+fn day_label(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    if date == today {
+        "Today".into()
+    } else if today.pred_opt() == Some(date) {
+        "Yesterday".into()
+    } else if date.year() == today.year() {
+        date.format("%A, %B %-d").to_string()
+    } else {
+        date.format("%B %-d, %Y").to_string()
     }
-    ui.separator();
-    let active = state.workspace.active_environment;
-    egui::ScrollArea::vertical().id_salt("envs").auto_shrink([false, false]).show(ui, |ui| {
-        if ui.radio(active.is_none(), "No environment").clicked() {
-            actions.push(SideAction::SetActiveEnv(None));
+}
+
+fn history(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
+    let p = pal(ui);
+    let filter = state.sidebar.filter.trim().to_lowercase();
+    let today = Local::now().date_naive();
+    egui::ScrollArea::vertical().id_salt("sidebar-history").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let entries = state.history.entries();
+        if entries.is_empty() {
+            ui.add_space(4.0);
+            empty_state(ui, "No history yet", "Requests you send will appear here, grouped by day.", None, None);
+            return;
         }
-        for e in &state.workspace.environments {
-            ui.horizontal(|ui| {
-                if ui.radio(active == Some(e.id), "").on_hover_text("Set active").clicked() {
-                    actions.push(SideAction::SetActiveEnv(Some(e.id)));
-                }
-                let r = ui.add(
-                    egui::Button::selectable(false, format!("{}  ({} vars)", e.name, e.variables.len())).truncate(),
-                );
-                if r.clicked() {
-                    actions.push(SideAction::EditEnv(e.id));
-                }
-                r.context_menu(|ui| {
-                    if ui.button("Edit").clicked() {
-                        actions.push(SideAction::EditEnv(e.id));
-                        ui.close();
+        let mut last_day = None;
+        let mut shown = 0;
+        for e in entries.iter().rev() {
+            let target = e.request.kind.target();
+            if !filter.is_empty()
+                && !target.to_lowercase().contains(&filter)
+                && !e.request.name.to_lowercase().contains(&filter)
+            {
+                continue;
+            }
+            shown += 1;
+            let local = e.at.with_timezone(&Local);
+            let day = local.date_naive();
+            if last_day != Some(day) {
+                group_header(ui, &day_label(day, today));
+                last_day = Some(day);
+            }
+            let id = e.id;
+            let time = local.format("%H:%M").to_string();
+            let (resp, _) = row(
+                ui,
+                actions,
+                RowSpec { id: Id::unique(("sidebar-history", id)), indent: 0.0, selected: false },
+                |ui, _| {
+                    theme::method_label(ui, &e.request.kind, 40.0);
+                    let shown_text = if target.is_empty() { e.request.name.clone() } else { target.clone() };
+                    name_label(ui, RichText::new(shown_text).color(p.text));
+                },
+                Some(&mut |ui: &mut Ui, _hovered: bool, _: &mut Actions| {
+                    ui.label(RichText::new(&time).size(11.0).color(p.text_faint));
+                }),
+                Some(&mut |ui: &mut Ui, actions: &mut Actions| {
+                    if menu_item(ui, "Open in new tab") {
+                        actions.push(SideAction::OpenHistory(id));
                     }
-                    if ui.button("Duplicate").clicked() {
-                        actions.push(SideAction::DuplicateEnv(e.id));
-                        ui.close();
+                    if menu_item(ui, "Save to collection…") {
+                        actions.push(SideAction::SaveHistory(id));
                     }
-                    if ui.button("Export (Postman)…").clicked() {
-                        actions.push(SideAction::ExportEnv(e.id));
-                        ui.close();
+                    ui.separator();
+                    if danger_item(ui, "Delete") {
+                        actions.push(SideAction::DeleteHistory(id));
                     }
-                    if ui.button(RichText::new("Delete").color(egui::Color32::from_rgb(230, 90, 90))).clicked() {
-                        actions.push(SideAction::DeleteEnv(e.id, e.name.clone()));
-                        ui.close();
-                    }
-                });
-            });
+                }),
+            );
+            let status = match (e.status, &e.error) {
+                (Some(s), _) => format!("{s}"),
+                (None, Some(err)) => format!("Error: {err}"),
+                _ => "No response".into(),
+            };
+            let tip = format!("{}\n{status} · {} ms · {}", target, e.elapsed_ms, local.format("%Y-%m-%d %H:%M:%S"));
+            if resp.on_hover_text(tip).clicked() {
+                actions.push(SideAction::OpenHistory(id));
+            }
         }
+        if shown == 0 {
+            no_results(ui, &filter);
+        }
+        ui.add_space(12.0);
     });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Actions
 
 pub fn apply(state: &mut AppState, actions: Vec<SideAction>) {
-    use crate::dialogs::Dialog;
     for a in actions {
         match a {
             SideAction::Open(c, r) => state.open_request(c, r),
-            SideAction::NewRequest(c, f, p) => state.add_request_to(c, f, p),
-            SideAction::NewFolder(c, f) => state.add_folder_to(c, f),
+            SideAction::NewRequest(c, f, p) => {
+                set_open(&state.ctx, f.unwrap_or(c), true);
+                set_open(&state.ctx, c, true);
+                state.add_request_to(c, f, p);
+            }
+            SideAction::NewFolder(c, f) => {
+                set_open(&state.ctx, f.unwrap_or(c), true);
+                set_open(&state.ctx, c, true);
+                state.add_folder_to(c, f);
+            }
+            SideAction::RestResource(c, f) => state.dialog = Some(Dialog::rest_resource(c, f)),
+            SideAction::StartRename(id, name) => {
+                state.sidebar.renaming = Some((id, name));
+                state.sidebar.rename_focus = true;
+            }
             SideAction::Rename(id, name) => state.rename(id, name),
             SideAction::Duplicate(id) => state.duplicate_item(id),
             SideAction::Delete(id, name) => state.dialog = Some(Dialog::confirm_delete(id, &name)),
@@ -452,6 +934,7 @@ pub fn apply(state: &mut AppState, actions: Vec<SideAction>) {
             SideAction::EditContainer(c, f) => state.dialog = Some(Dialog::container(state, c, f)),
             SideAction::NewCollection => {
                 if let Some(id) = state.new_collection("New Collection") {
+                    state.sidebar.section = SidebarSection::Collections;
                     state.sidebar.renaming = Some((id, "New Collection".into()));
                     state.sidebar.rename_focus = true;
                 }
@@ -464,8 +947,21 @@ pub fn apply(state: &mut AppState, actions: Vec<SideAction>) {
                     state.open_draft(r);
                 }
             }
+            SideAction::SaveHistory(id) => {
+                if let Some(e) = state.history.entries().iter().find(|e| e.id == id) {
+                    let mut r = e.request.clone();
+                    r.id = Uuid::new_v4();
+                    let name = r.name.clone();
+                    state.open_draft(r);
+                    if let Some(tab) = state.tabs.get(state.active) {
+                        state.dialog = Some(Dialog::save_as(tab.id, &name));
+                    }
+                }
+            }
             SideAction::DeleteHistory(id) => {
-                let _ = state.history.remove(id);
+                if let Err(e) = state.history.remove(id) {
+                    state.toasts.error(format!("Cannot delete history entry: {e}"));
+                }
             }
             SideAction::ClearHistory => {
                 if let Err(e) = state.history.clear() {
@@ -490,6 +986,30 @@ pub fn apply(state: &mut AppState, actions: Vec<SideAction>) {
             }
             SideAction::DeleteEnv(id, name) => state.dialog = Some(Dialog::confirm_delete_env(id, &name)),
             SideAction::ExportEnv(id) => crate::dialogs::export_environment(state, id),
+            SideAction::SetCollectionEnv(cid, eid) => state.set_collection_env(cid, eid),
+            SideAction::NewCollectionEnv(cid) => {
+                if let Some(eid) = state.add_collection_env(cid, "New Environment") {
+                    state.dialog = Some(Dialog::collection_environment(state, cid, eid));
+                }
+            }
+            SideAction::EditCollectionEnv(cid, eid) => {
+                state.dialog = Some(Dialog::collection_environment(state, cid, eid));
+            }
+            SideAction::DuplicateCollectionEnv(cid, eid) => {
+                let mut added = false;
+                if let Some(c) = state.workspace.collection_mut(cid)
+                    && let Some(mut e) = c.environments.iter().find(|e| e.id == eid).cloned()
+                {
+                    e.id = Uuid::new_v4();
+                    e.name = format!("{} Copy", e.name);
+                    c.environments.push(e);
+                    added = true;
+                }
+                if added {
+                    state.save_collection(cid);
+                }
+            }
+            SideAction::DeleteCollectionEnv(cid, eid) => state.delete_collection_env(cid, eid),
         }
     }
 }
