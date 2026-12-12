@@ -469,7 +469,7 @@ fn export_request(r: &Request) -> Value {
     if !r.description.is_empty() {
         req.insert("description".into(), json!(r.description));
     }
-    let mut set_auth = |req: &mut Map<String, Value>, a: &Auth| {
+    let set_auth = |req: &mut Map<String, Value>, a: &Auth| {
         let keep_unsupported = *a == Auth::None && req.contains_key("auth");
         if !keep_unsupported {
             req.remove("auth");
