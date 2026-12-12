@@ -176,14 +176,16 @@ pub fn show(state: &mut AppState) {
     let ctx = state.ctx.clone();
     let mut open = w.open;
     let mut action = None;
-    egui::Window::new("Collection Runner")
+    // A window closed while a run is still being cancelled stays hidden until the run finishes.
+    let window = egui::Window::new("Collection Runner")
         .title_bar(false)
         .collapsible(false)
         .default_pos(ctx.content_rect().center() - egui::vec2(490.0, 320.0))
         .default_size([980.0, 640.0])
         .min_size([760.0, 480.0])
-        .resizable(true)
-        .show(&ctx, |ui| {
+        .resizable(true);
+    if open {
+        window.show(&ctx, |ui| {
             let p = pal(ui);
             let coll_name =
                 state.workspace.collection(w.collection).map(|c| c.name.clone()).unwrap_or_else(|| "—".into());
@@ -203,6 +205,7 @@ pub fn show(state: &mut AppState) {
                 config_view(ui, state, &mut w, &mut action);
             }
         });
+    }
     match action {
         Some(Action::Start) => w.start(state),
         Some(Action::Stop) => {

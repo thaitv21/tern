@@ -959,8 +959,7 @@ fn env_dialog(
     };
     let scope = match collection {
         Some(cid) => format!("Collection: {}", state.workspace.collection(cid).map(|c| c.name.as_str()).unwrap_or("?")),
-        None if id.is_some() => "Workspace".into(),
-        None => "Globals".into(),
+        None => "Workspace".into(),
     };
     window("Environment editor", 820.0).show(ctx, |ui| {
         let p = pal(ui);
@@ -1008,7 +1007,8 @@ fn env_dialog(
             ui,
             Some("Secret values are stored only on this machine (.local), never in exported or committed files."),
             |ui| {
-                if ui.add(theme::primary_button(ui, "Save")).clicked() {
+                let named = id.is_none() || !name.trim().is_empty();
+                if ui.add_enabled(named, theme::primary_button(ui, "Save")).clicked() {
                     vars.retain(|v| !v.key.trim().is_empty());
                     match (id, collection) {
                         (Some(id), Some(cid)) => {
@@ -1197,6 +1197,10 @@ fn container_dialog(
             }
         });
     });
+    if !keep {
+        // Do not carry a half-confirmed delete over to the next time the dialog opens.
+        new_pending = None;
+    }
     if new_pending != pending_delete {
         ctx.data_mut(|d| match new_pending {
             Some(id) => {
