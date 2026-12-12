@@ -121,6 +121,7 @@ async fn runner_with_data_and_chained_variables() {
         scopes: scopes_for(&c),
         collection: c,
         folder: None,
+        only: None,
         environment_name: "env".into(),
         iterations: 0,
         delay: Duration::ZERO,
@@ -153,6 +154,7 @@ async fn set_next_request_null_stops_iteration() {
         scopes: scopes_for(&c),
         collection: c,
         folder: None,
+        only: None,
         environment_name: String::new(),
         iterations: 1,
         delay: Duration::ZERO,
@@ -164,4 +166,33 @@ async fn set_next_request_null_stops_iteration() {
     let events = collect(start(&tokio::runtime::Handle::current(), cfg, Arc::new(|| {}))).await;
     let n = events.iter().filter(|e| matches!(e, RunEvent::Request(_))).count();
     assert_eq!(n, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_runs_selected_requests_in_collection_order() {
+    let s = server().await;
+    let mut c = collection(&s.uri());
+    let extra = Request::new_http("Extra", "GET", "{{base}}/me");
+    c.items.push(Item::Request(extra.clone()));
+    let me_id = c.items[1].id();
+    // Selection order is reversed on purpose: execution must follow the collection order.
+    let cfg = RunConfig {
+        scopes: scopes_for(&c),
+        collection: c,
+        folder: None,
+        only: Some(vec![extra.id, me_id]),
+        environment_name: String::new(),
+        iterations: 2,
+        delay: Duration::ZERO,
+        data: vec![],
+        client: client(),
+        script_timeout: Duration::from_secs(5),
+        stop_on_failure: false,
+    };
+    let events = collect(start(&tokio::runtime::Handle::current(), cfg, Arc::new(|| {}))).await;
+    let Some(RunEvent::Started { requests, .. }) = events.first() else { panic!("{events:?}") };
+    assert_eq!(*requests, 2);
+    let names: Vec<_> =
+        events.iter().filter_map(|e| if let RunEvent::Request(r) = e { Some(r.name.as_str()) } else { None }).collect();
+    assert_eq!(names, ["Me", "Extra", "Me", "Extra"]);
 }
