@@ -38,30 +38,34 @@ struct Palette {
     var_bad: Color32,
 }
 
+/// Token colors modelled on Postman's code editor. Base text and punctuation come from the app
+/// palette so editors blend with the rest of the UI in both themes.
 fn palette(dark: bool) -> Palette {
+    let ui = crate::theme::palette(dark);
+    let rgb = |r, g, b| Color32::from_rgb(r, g, b);
     if dark {
         Palette {
-            text: Color32::from_rgb(212, 212, 212),
-            key: Color32::from_rgb(156, 220, 254),
-            string: Color32::from_rgb(206, 145, 120),
-            number: Color32::from_rgb(181, 206, 168),
-            keyword: Color32::from_rgb(86, 156, 214),
-            comment: Color32::from_rgb(106, 153, 85),
-            punct: Color32::from_rgb(160, 160, 160),
-            var_ok: Color32::from_rgb(80, 200, 120),
-            var_bad: Color32::from_rgb(240, 90, 90),
+            text: ui.text,
+            key: rgb(156, 220, 254),
+            string: rgb(236, 168, 116),
+            number: rgb(181, 206, 168),
+            keyword: rgb(116, 174, 246),
+            comment: rgb(120, 140, 120),
+            punct: ui.text_muted,
+            var_ok: ui.success,
+            var_bad: ui.danger,
         }
     } else {
         Palette {
-            text: Color32::from_rgb(30, 30, 30),
-            key: Color32::from_rgb(4, 81, 165),
-            string: Color32::from_rgb(163, 21, 21),
-            number: Color32::from_rgb(9, 134, 88),
-            keyword: Color32::from_rgb(0, 0, 255),
-            comment: Color32::from_rgb(0, 128, 0),
-            punct: Color32::from_rgb(90, 90, 90),
-            var_ok: Color32::from_rgb(0, 140, 60),
-            var_bad: Color32::from_rgb(200, 30, 30),
+            text: ui.text,
+            key: rgb(166, 20, 104),
+            string: rgb(0, 83, 184),
+            number: rgb(0, 127, 49),
+            keyword: rgb(98, 52, 151),
+            comment: rgb(120, 130, 120),
+            punct: ui.text_muted,
+            var_ok: ui.success,
+            var_bad: ui.danger,
         }
     }
 }

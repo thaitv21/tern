@@ -25,6 +25,8 @@ pub enum RequestPane {
     Query,
     Variables,
     Settings,
+    /// Postman v11 "Scripts" pane (pre-request and post-response side by side in one pane).
+    Scripts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -42,12 +44,20 @@ pub struct TabUi {
     pub pane: RequestPane,
     pub response_pane: ResponsePane,
     pub raw_response: bool,
-    pub bulk_headers: bool,
-    pub bulk_params: bool,
     /// Cached pretty/highlighted response body (generation, text).
     pub pretty_cache: Option<(u64, String)>,
     pub show_schema: bool,
     pub schema_filter: String,
+    /// Scripts pane: true shows the post-response (test) script, false the pre-request script.
+    pub script_post: bool,
+    /// Scripts pane: hide the snippets column.
+    pub hide_snippets: bool,
+    /// Set by the editor when the user clicks the "Cookies" link; the app should open the cookie
+    /// manager (`Dialog::Cookies { filter: String::new() }`) and reset the flag.
+    pub open_cookies: bool,
+    /// Set by the editor's "Save as…" menu entry; the app should open `Dialog::save_as` for this
+    /// tab and reset the flag.
+    pub open_save_as: bool,
 }
 
 #[derive(Default)]
