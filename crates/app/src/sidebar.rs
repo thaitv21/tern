@@ -162,7 +162,7 @@ fn collection_node(
                 side.rename_focus = true;
                 ui.close();
             }
-            if ui.button("⧉ Duplicate").clicked() {
+            if ui.button("📄 Duplicate").clicked() {
                 actions.push(SideAction::Duplicate(c.id));
                 ui.close();
             }
@@ -174,7 +174,7 @@ fn collection_node(
                 actions.push(SideAction::Move(c.id, 1));
                 ui.close();
             }
-            if ui.button("⤓ Export (Postman v2.1)…").clicked() {
+            if ui.button("⬇ Export (Postman v2.1)…").clicked() {
                 actions.push(SideAction::Export(c.id));
                 ui.close();
             }
@@ -305,7 +305,7 @@ fn common_item_menu(ui: &mut Ui, item: &Item, side: &mut SidebarState, actions: 
         side.rename_focus = true;
         ui.close();
     }
-    if ui.button("⧉ Duplicate").clicked() {
+    if ui.button("📄 Duplicate").clicked() {
         actions.push(SideAction::Duplicate(item.id()));
         ui.close();
     }

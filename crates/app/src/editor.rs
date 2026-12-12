@@ -205,7 +205,7 @@ fn body_editor(ui: &mut Ui, body: &mut Body, scopes: &VarScopes) {
         Body::Multipart { parts } => multipart_editor(ui, parts, scopes),
         Body::Binary { path } => {
             ui.horizontal(|ui| {
-                ui.add(TextEdit::singleline(path).hint_text("File path").desired_width(400.0));
+                ui.add_sized([400.0, 20.0], TextEdit::singleline(path).hint_text("File path"));
                 if ui.button("Select file…").clicked()
                     && let Some(p) = rfd::FileDialog::new().pick_file()
                 {
@@ -259,8 +259,8 @@ fn multipart_editor(ui: &mut Ui, parts: &mut Vec<FormPart>, scopes: &VarScopes) 
             } else {
                 var_line(ui, &mut p.value, scopes, "Value", col);
             }
-            ui.add(TextEdit::singleline(&mut p.content_type).hint_text("auto").desired_width(110.0));
-            if ui.small_button("✕").clicked() {
+            ui.add_sized([110.0, 20.0], TextEdit::singleline(&mut p.content_type).hint_text("auto"));
+            if ui.small_button("×").clicked() {
                 remove = Some(i);
             }
             ui.end_row();
@@ -396,7 +396,7 @@ pub fn graphql_editor(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut
                 code_editor(&mut cols[1], "gql_vars", &mut g.variables, Lang::Json, Some(ctx.scopes), 16);
                 cols[1].horizontal(|ui| {
                     ui.weak("Operation name");
-                    ui.add(TextEdit::singleline(&mut g.operation_name).hint_text("optional").desired_width(160.0));
+                    ui.add_sized([160.0, 20.0], TextEdit::singleline(&mut g.operation_name).hint_text("optional"));
                 });
             });
         }
@@ -416,7 +416,7 @@ fn schema_panel(ui: &mut Ui, schema: &GraphQlSchemaState, filter: &mut String, s
     ui.horizontal(|ui| {
         ui.strong("Schema");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("✕").clicked() {
+            if ui.small_button("×").clicked() {
                 *show = false;
             }
         });

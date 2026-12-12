@@ -131,9 +131,12 @@ pub fn show(state: &mut AppState) {
     let ctx = state.ctx.clone();
     let mut open = w.open;
     let mut start = false;
-    egui::Window::new("Collection Runner").open(&mut open).default_size([860.0, 560.0]).resizable(true).show(
-        &ctx,
-        |ui| {
+    egui::Window::new("Collection Runner")
+        .open(&mut open)
+        .default_pos(ctx.content_rect().center() - egui::vec2(430.0, 280.0))
+        .default_size([860.0, 560.0])
+        .resizable(true)
+        .show(&ctx, |ui| {
             let running = w.is_running();
             ui.add_enabled_ui(!running, |ui| {
                 egui::Grid::new("runner_cfg").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
@@ -207,7 +210,7 @@ pub fn show(state: &mut AppState) {
                                 p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
                                 w.data.len()
                             ));
-                            if ui.small_button("✕").clicked() {
+                            if ui.small_button("×").clicked() {
                                 w.data_path = None;
                                 w.data.clear();
                                 w.iterations = 1;
@@ -262,7 +265,7 @@ pub fn show(state: &mut AppState) {
                         RichText::new(format!("✔ {} passed", s.tests_passed)).color(Color32::from_rgb(80, 190, 120)),
                     );
                     ui.label(
-                        RichText::new(format!("✘ {} failed", s.tests_failed)).color(Color32::from_rgb(230, 90, 90)),
+                        RichText::new(format!("× {} failed", s.tests_failed)).color(Color32::from_rgb(230, 90, 90)),
                     );
                     ui.weak(format!(
                         "{} requests · {} failed · total {} · avg {} ms",
@@ -333,8 +336,7 @@ pub fn show(state: &mut AppState) {
                     ui.separator();
                 }
             });
-        },
-    );
+        });
     if start {
         w.start(state);
     }

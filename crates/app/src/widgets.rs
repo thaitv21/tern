@@ -58,8 +58,11 @@ pub fn var_line(ui: &mut Ui, text: &mut String, scopes: &VarScopes, hint: &str, 
         job.wrap.max_width = wrap;
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    let resp =
-        ui.add(TextEdit::singleline(text).hint_text(hint.to_string()).desired_width(width).layouter(&mut layouter));
+    let h = ui.spacing().interact_size.y;
+    let resp = ui.add_sized(
+        [width.max(40.0), h],
+        TextEdit::singleline(text).hint_text(hint.to_string()).desired_width(width).layouter(&mut layouter),
+    );
     var_tooltip(resp, text, scopes)
 }
 
@@ -165,7 +168,7 @@ pub fn kv_table(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>, scopes: Option<
     let empty = VarScopes::default();
     let scopes = scopes.unwrap_or(&empty);
     let avail = ui.available_width();
-    let col = if with_desc { (avail - 70.0) / 3.0 } else { (avail - 70.0) / 2.0 };
+    let col = if with_desc { (avail - 110.0) / 3.0 } else { (avail - 90.0) / 2.0 };
     egui::Grid::new(id).num_columns(if with_desc { 5 } else { 4 }).spacing([6.0, 4.0]).striped(false).show(ui, |ui| {
         ui.label("");
         ui.weak("Key");
@@ -183,10 +186,10 @@ pub fn kv_table(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>, scopes: Option<
             changed |= var_line(ui, &mut row.value, scopes, "Value", col).changed();
             if with_desc {
                 changed |= ui
-                    .add(TextEdit::singleline(&mut row.description).hint_text("Description").desired_width(col))
+                    .add_sized([col, 20.0], TextEdit::singleline(&mut row.description).hint_text("Description"))
                     .changed();
             }
-            if ui.small_button("✕").on_hover_text("Remove").clicked() {
+            if ui.small_button("×").on_hover_text("Remove").clicked() {
                 remove = Some(i);
             }
             ui.end_row();
@@ -195,8 +198,9 @@ pub fn kv_table(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>, scopes: Option<
         let ghost_id = ui.scope_id().with(id).with("ghost");
         let mut ghost: (String, String) = ui.data(|d| d.get_temp(ghost_id)).unwrap_or_default();
         ui.label("");
-        let k = ui.add(TextEdit::singleline(&mut ghost.0).hint_text("Add key").desired_width(col));
-        let v = ui.add(TextEdit::singleline(&mut ghost.1).hint_text("Value").desired_width(col));
+        let h = ui.spacing().interact_size.y;
+        let k = ui.add_sized([col, h], TextEdit::singleline(&mut ghost.0).hint_text("Add key"));
+        let v = ui.add_sized([col, h], TextEdit::singleline(&mut ghost.1).hint_text("Value"));
         if with_desc {
             ui.label("");
         }

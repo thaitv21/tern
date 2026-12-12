@@ -27,6 +27,12 @@ pub fn apply_theme(ctx: &egui::Context, settings: &Settings) {
 impl PostmanApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> PostmanApp {
         let persisted: Option<PersistedUi> = cc.storage.and_then(|s| eframe::get_value(s, STORAGE_KEY));
+        let mut fonts = egui::FontDefinitions::default();
+        // Arrows and a few symbols only exist in the monospace font: use it as a fallback.
+        if let Some(mono) = fonts.families.get(&egui::FontFamily::Monospace).and_then(|f| f.first()).cloned() {
+            fonts.families.entry(egui::FontFamily::Proportional).or_default().push(mono);
+        }
+        cc.egui_ctx.set_fonts(fonts);
         let state = AppState::new(cc.egui_ctx.clone(), persisted);
         apply_theme(&cc.egui_ctx, &state.settings);
         cc.egui_ctx.global_style_mut(|s| {
@@ -124,7 +130,7 @@ fn top_bar(ui: &mut Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("⚡ Postman-Rust").strong().color(Color32::from_rgb(255, 120, 60)));
         ui.separator();
-        ui.menu_button("New ▾", |ui| new_menu(ui, state));
+        ui.menu_button("New", |ui| new_menu(ui, state));
         if ui.button("Import").clicked() {
             state.dialog = Some(Dialog::import());
         }
@@ -177,7 +183,7 @@ fn top_bar(ui: &mut Ui, state: &mut AppState) {
                             ui.horizontal(|ui| {
                                 ui.strong("Variables in scope");
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("✕").clicked() {
+                                    if ui.small_button("×").clicked() {
                                         state.show_var_peek = false;
                                     }
                                 });

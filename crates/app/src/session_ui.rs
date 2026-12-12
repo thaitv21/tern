@@ -418,7 +418,7 @@ fn editor_panes(
                                             w.message = m.body.clone();
                                             ui.close();
                                         }
-                                        if ui.small_button("✕").clicked() {
+                                        if ui.small_button("×").clicked() {
                                             remove = Some(i);
                                         }
                                     });
@@ -507,8 +507,8 @@ fn editor_panes(
                         let mut remove = None;
                         for (i, l) in s.listen.iter_mut().enumerate() {
                             ui.horizontal(|ui| {
-                                ui.add(TextEdit::singleline(l).desired_width(240.0));
-                                if ui.small_button("✕").clicked() {
+                                ui.add_sized([240.0, 20.0], TextEdit::singleline(l));
+                                if ui.small_button("×").clicked() {
                                     remove = Some(i);
                                 }
                             });
@@ -529,10 +529,10 @@ fn editor_panes(
                     _ => {
                         egui::Grid::new("sio_settings").num_columns(2).show(ui, |ui| {
                             ui.label("Path");
-                            ui.add(TextEdit::singleline(&mut s.path).hint_text("/socket.io/").desired_width(240.0));
+                            ui.add_sized([240.0, 20.0], TextEdit::singleline(&mut s.path).hint_text("/socket.io/"));
                             ui.end_row();
                             ui.label("Namespace");
-                            ui.add(TextEdit::singleline(&mut s.namespace).hint_text("/").desired_width(240.0));
+                            ui.add_sized([240.0, 20.0], TextEdit::singleline(&mut s.namespace).hint_text("/"));
                             ui.end_row();
                             ui.label("Auth payload (JSON)");
                             ui.add(
@@ -595,7 +595,7 @@ fn editor_panes(
                                     sub_cmds.push(SessionCommand::Unsubscribe { topic: scopes.substitute(&s.topic) });
                                 }
                             });
-                            if ui.small_button("✕").clicked() {
+                            if ui.small_button("×").clicked() {
                                 remove = Some(i);
                             }
                             ui.end_row();
@@ -624,7 +624,7 @@ fn editor_panes(
                             var_line(ui, &mut m.username, scopes, "", 260.0);
                             ui.end_row();
                             ui.label("Password");
-                            ui.add(TextEdit::singleline(&mut m.password).password(true).desired_width(260.0));
+                            ui.add_sized([260.0, 20.0], TextEdit::singleline(&mut m.password).password(true));
                             ui.end_row();
                             ui.label("Keep alive (s)");
                             ui.add(egui::DragValue::new(&mut m.keep_alive_secs).range(5..=3600));
@@ -675,7 +675,7 @@ pub fn message_log(ui: &mut Ui, s: &mut SessionState, listen: &[String]) {
     ui.horizontal(|ui| {
         ui.strong("Messages");
         ui.weak(format!("({})", s.log.len()));
-        ui.add(TextEdit::singleline(&mut s.filter).hint_text("🔍 Filter").desired_width(200.0));
+        ui.add_sized([200.0, 20.0], TextEdit::singleline(&mut s.filter).hint_text("🔍 Filter"));
         if ui.button("Clear").clicked() {
             s.log.clear();
             s.selected = None;
@@ -748,7 +748,7 @@ pub fn message_log(ui: &mut Ui, s: &mut SessionState, listen: &[String]) {
             if ui.small_button("Copy").clicked() {
                 ui.ctx().copy_text(sel.payload.display());
             }
-            if ui.small_button("✕").clicked() {
+            if ui.small_button("×").clicked() {
                 s.selected = None;
             }
         });

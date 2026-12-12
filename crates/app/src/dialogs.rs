@@ -406,7 +406,7 @@ fn save_as_dialog(
     window("Save request", 440.0).open(&mut open).show(ctx, |ui| {
         egui::Grid::new("save_as").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
             ui.label("Name");
-            ui.add(TextEdit::singleline(name).desired_width(280.0));
+            ui.add_sized([280.0, 20.0], TextEdit::singleline(name));
             ui.end_row();
             ui.label("Collection");
             let current = collection
@@ -444,7 +444,7 @@ fn save_as_dialog(
             ui.end_row();
             ui.label("New collection");
             ui.horizontal(|ui| {
-                ui.add(TextEdit::singleline(new_collection).hint_text("Name").desired_width(180.0));
+                ui.add_sized([180.0, 20.0], TextEdit::singleline(new_collection).hint_text("Name"));
                 if ui.add_enabled(!new_collection.trim().is_empty(), egui::Button::new("Create")).clicked()
                     && let Some(id) = state.new_collection(new_collection.trim())
                 {
@@ -485,10 +485,10 @@ pub fn variables_table(ui: &mut Ui, id: &str, vars: &mut Vec<Variable>, show_sec
         ui.end_row();
         for (i, v) in vars.iter_mut().enumerate() {
             ui.push_id(i, |ui| ui.checkbox(&mut v.enabled, ""));
-            ui.add(TextEdit::singleline(&mut v.key).desired_width(w));
-            ui.add(TextEdit::singleline(&mut v.value).desired_width(w).password(v.secret && !show_secrets));
+            ui.add_sized([w, 20.0], TextEdit::singleline(&mut v.key));
+            ui.add_sized([w, 20.0], TextEdit::singleline(&mut v.value).password(v.secret && !show_secrets));
             ui.push_id(("s", i), |ui| ui.checkbox(&mut v.secret, ""));
-            if ui.small_button("✕").clicked() {
+            if ui.small_button("×").clicked() {
                 remove = Some(i);
             }
             ui.end_row();
@@ -517,7 +517,7 @@ fn env_dialog(
         if id.is_some() {
             ui.horizontal(|ui| {
                 ui.label("Name");
-                ui.add(TextEdit::singleline(name).desired_width(260.0));
+                ui.add_sized([260.0, 20.0], TextEdit::singleline(name));
                 if Some(state.workspace.active_environment) == Some(id) {
                     ui.weak("(active)");
                 } else if ui.button("Set active").clicked() {
@@ -593,7 +593,7 @@ fn container_dialog(
             ContainerPane::Overview => {
                 ui.horizontal(|ui| {
                     ui.label("Name");
-                    ui.add(TextEdit::singleline(name).desired_width(300.0));
+                    ui.add_sized([300.0, 20.0], TextEdit::singleline(name));
                 });
                 ui.label("Description");
                 ui.add(TextEdit::multiline(description).desired_rows(6).desired_width(f32::INFINITY));
@@ -692,7 +692,7 @@ fn settings_dialog(ctx: &egui::Context, state: &mut AppState, s: &mut Settings, 
             ui.end_row();
             ui.label("Workspace folder");
             ui.horizontal(|ui| {
-                ui.add(TextEdit::singleline(workspace).desired_width(220.0));
+                ui.add_sized([220.0, 20.0], TextEdit::singleline(workspace));
                 if ui.button("…").clicked()
                     && let Some(p) = rfd::FileDialog::new().pick_folder()
                 {
@@ -735,7 +735,7 @@ fn cookies_dialog(ctx: &egui::Context, state: &mut AppState, filter: &mut String
     let mut changed = false;
     window("Cookies", 720.0).open(&mut open).show(ctx, |ui| {
         ui.horizontal(|ui| {
-            ui.add(TextEdit::singleline(filter).hint_text("Filter by domain").desired_width(240.0));
+            ui.add_sized([240.0, 20.0], TextEdit::singleline(filter).hint_text("Filter by domain"));
             if ui.button("Clear all").clicked() {
                 clear_cookies(&state.cookies, None);
                 changed = true;
@@ -764,7 +764,7 @@ fn cookies_dialog(ctx: &egui::Context, state: &mut AppState, filter: &mut String
                     ui.label(RichText::new(&c.name).monospace());
                     ui.add(egui::Label::new(RichText::new(&c.value).monospace().weak()).truncate().selectable(true));
                     ui.weak(format!("path={} · {}", c.path, c.expires));
-                    if ui.small_button("✕").clicked() {
+                    if ui.small_button("×").clicked() {
                         remove_cookie(&state.cookies, &c.domain, &c.path, &c.name);
                         changed = true;
                     }

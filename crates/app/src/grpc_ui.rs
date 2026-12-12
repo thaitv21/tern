@@ -262,7 +262,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
                                 .file_name()
                                 .map(|n| n.to_string_lossy().to_string())
                                 .unwrap_or_else(|| f.clone());
-                            if ui.small_button(format!("{name} ✕")).on_hover_text(f).clicked() {
+                            if ui.small_button(format!("{name} ×")).on_hover_text(f).clicked() {
                                 remove = Some(i);
                             }
                         }
@@ -278,7 +278,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
                         ui.weak("Import paths:");
                         let mut remove = None;
                         for (i, f) in import_paths.iter().enumerate() {
-                            if ui.small_button(format!("{f} ✕")).clicked() {
+                            if ui.small_button(format!("{f} ×")).clicked() {
                                 remove = Some(i);
                             }
                         }
