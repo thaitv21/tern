@@ -140,21 +140,19 @@ fn small_button(ui: &Ui, text: &str) -> egui::Button<'static> {
         .min_size(vec2(0.0, 20.0))
 }
 
-/// Frameless text link with hover underline-free highlight.
+/// Frameless text link; turns to the normal text color on hover.
 fn link(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let p = pal(ui);
-    let r = ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).sense(Sense::click()));
-    if r.hovered() {
-        ui.painter().text(
-            r.rect.left_center(),
-            egui::Align2::LEFT_CENTER,
-            text,
-            egui::FontId::proportional(12.0),
-            p.text,
-        );
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    r
+    let galley = egui::WidgetText::from(RichText::new(text).size(12.0)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Body,
+    );
+    let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
+    let color = if resp.hovered() { p.text } else { color };
+    ui.painter().galley_with_override_text_color(rect.min, galley, color);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Fixed-width glyph cell (chevrons, icons, check marks).
@@ -445,8 +443,9 @@ fn collection_node(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, tree: 
     if !open {
         return;
     }
+    let child_filter = child_filter(&c.name, &tree.filter);
     for item in &c.items {
-        item_node(ui, c.id, item, 1, tree, actions);
+        item_node(ui, c.id, item, 1, &child_filter, tree, actions);
     }
     if c.items.is_empty() {
         faint_row(ui, INDENT, |ui| {
@@ -558,10 +557,24 @@ fn request_menu(ui: &mut Ui, cid: Uuid, r: &Request, actions: &mut Actions) {
     }
 }
 
-fn item_node(ui: &mut Ui, cid: Uuid, item: &Item, depth: usize, tree: &mut TreeCtx, actions: &mut Actions) {
+/// Filter applied to the children of a container: empty (show everything) when the container's
+/// own name matches, so searching for a collection or folder lists its whole contents.
+fn child_filter(name: &str, filter: &str) -> String {
+    if filter.is_empty() || name.to_lowercase().contains(filter) { String::new() } else { filter.to_string() }
+}
+
+fn item_node(
+    ui: &mut Ui,
+    cid: Uuid,
+    item: &Item,
+    depth: usize,
+    filter: &str,
+    tree: &mut TreeCtx,
+    actions: &mut Actions,
+) {
     let p = pal(ui);
-    let filtering = !tree.filter.is_empty();
-    if filtering && !item_matches(item, &tree.filter) {
+    let filtering = !filter.is_empty();
+    if filtering && !item_matches(item, filter) {
         return;
     }
     let indent = depth as f32 * INDENT;
@@ -623,8 +636,9 @@ fn item_node(ui: &mut Ui, cid: Uuid, item: &Item, depth: usize, tree: &mut TreeC
             if !open {
                 return;
             }
+            let child_filter = child_filter(&fd.name, filter);
             for child in &fd.items {
-                item_node(ui, cid, child, depth + 1, tree, actions);
+                item_node(ui, cid, child, depth + 1, &child_filter, tree, actions);
             }
             if fd.items.is_empty() {
                 faint_row(ui, indent + INDENT, |ui| {
@@ -871,7 +885,7 @@ fn history(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
                     name_label(ui, RichText::new(shown_text).color(p.text));
                 },
                 Some(&mut |ui: &mut Ui, _hovered: bool, _: &mut Actions| {
-                    ui.label(RichText::new(&time).size(11.0).color(p.text_faint));
+                    ui.label(RichText::new(&time).size(11.0).color(p.text_muted));
                 }),
                 Some(&mut |ui: &mut Ui, actions: &mut Actions| {
                     if menu_item(ui, "Open in new tab") {
@@ -935,6 +949,7 @@ pub fn apply(state: &mut AppState, actions: Vec<SideAction>) {
             SideAction::NewCollection => {
                 if let Some(id) = state.new_collection("New Collection") {
                     state.sidebar.section = SidebarSection::Collections;
+                    state.sidebar.filter.clear();
                     state.sidebar.renaming = Some((id, "New Collection".into()));
                     state.sidebar.rename_focus = true;
                 }
