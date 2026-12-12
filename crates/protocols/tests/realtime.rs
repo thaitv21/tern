@@ -83,7 +83,7 @@ async fn ws_echo_server() -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn websocket_echo() {
     let url = ws_echo_server().await;
-    let cfg = WsConfig { url, headers: vec![("X-Test".into(), "1".into())], subprotocols: vec![], verify_tls: true };
+    let cfg = WsConfig { url, headers: vec![("X-Test".into(), "1".into())], subprotocols: vec![], verify_tls: true, ..Default::default() };
     let mut h = ws::connect(&Handle::current(), cfg, noop_waker());
     let info = expect_connected(&mut h).await;
     assert!(info.contains("101"), "{info}");

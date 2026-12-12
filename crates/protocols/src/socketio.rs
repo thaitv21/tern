@@ -22,6 +22,8 @@ pub struct SocketIoConfig {
     pub headers: Vec<(String, String)>,
     pub auth: Option<Value>,
     pub verify_tls: bool,
+    /// Proxy settings (custom HTTP/SOCKS5 proxies are tunnelled; `None`/system = direct).
+    pub proxy: postman_core::settings::ProxySettings,
 }
 
 /// How long the server may stay silent before the handshake is considered failed.

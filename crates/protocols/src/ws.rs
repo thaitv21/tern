@@ -26,6 +26,8 @@ pub struct WsConfig {
     pub headers: Vec<(String, String)>,
     pub subprotocols: Vec<String>,
     pub verify_tls: bool,
+    /// Proxy settings (custom HTTP/SOCKS5 proxies are tunnelled; `None`/system = direct).
+    pub proxy: postman_core::settings::ProxySettings,
 }
 
 pub(crate) type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;

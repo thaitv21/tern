@@ -24,6 +24,13 @@ pub enum ContainerPane {
 }
 
 pub enum Dialog {
+    /// Scaffold a RESTful CRUD folder (List/Get/Create/Replace/Update/Delete) for a resource.
+    RestResource {
+        collection: Uuid,
+        folder: Option<Uuid>,
+        resource: String,
+        base_url: String,
+    },
     Import {
         paste: String,
         error: Option<String>,
@@ -80,6 +87,9 @@ pub enum Dialog {
 }
 
 impl Dialog {
+    pub fn rest_resource(collection: Uuid, folder: Option<Uuid>) -> Dialog {
+        Dialog::RestResource { collection, folder, resource: "users".into(), base_url: "{{baseUrl}}".into() }
+    }
     pub fn import() -> Dialog {
         Dialog::Import { paste: String::new(), error: None }
     }
@@ -195,6 +205,9 @@ pub fn show(state: &mut AppState) {
         Dialog::Cookies { filter } => cookies_dialog(&ctx, state, filter),
         Dialog::Code { request, target } => code_dialog(&ctx, request, target),
         Dialog::About => about_dialog(&ctx),
+        Dialog::RestResource { collection, folder, resource, base_url } => {
+            rest_resource_dialog(&ctx, state, *collection, *folder, resource, base_url)
+        }
     };
     if keep && state.dialog.is_none() {
         state.dialog = Some(dialog);
@@ -861,4 +874,41 @@ pub fn var_peek(ui: &mut Ui, scopes: &VarScopes) {
             ui.end_row();
         }
     });
+}
+
+fn rest_resource_dialog(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    collection: Uuid,
+    folder: Option<Uuid>,
+    resource: &mut String,
+    base_url: &mut String,
+) -> bool {
+    let mut open = true;
+    let mut close = false;
+    window("Add REST resource", 460.0).open(&mut open).show(ctx, |ui| {
+        ui.label("Creates a folder with List, Get, Create, Replace, Update and Delete requests.");
+        egui::Grid::new("rest_res").num_columns(2).show(ui, |ui| {
+            ui.label("Resource");
+            ui.add_sized([280.0, 20.0], TextEdit::singleline(resource).hint_text("users"));
+            ui.end_row();
+            ui.label("Base URL");
+            ui.add_sized([280.0, 20.0], TextEdit::singleline(base_url).hint_text("{{baseUrl}}"));
+            ui.end_row();
+        });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!resource.trim().is_empty(), egui::Button::new("Create")).clicked() {
+                let f = postman_core::rest::crud_folder(resource.trim(), base_url.trim());
+                if let Some(c) = state.workspace.collection_mut(collection) {
+                    c.insert(folder, Item::Folder(f));
+                }
+                state.save_collection(collection);
+                close = true;
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    });
+    open && !close
 }

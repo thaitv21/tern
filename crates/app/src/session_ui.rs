@@ -136,7 +136,11 @@ fn connect(state: &mut AppState, idx: usize) {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
-            ws::connect(&rt, ws::WsConfig { url, headers, subprotocols, verify_tls }, wk)
+            ws::connect(
+                &rt,
+                ws::WsConfig { url, headers, subprotocols, verify_tls, proxy: state.settings.proxy.clone() },
+                wk,
+            )
         }
         RequestKind::Sse(s) => {
             let (url, headers) = resolve_target(&s.url, &s.headers, &auth_of(&s.auth), &scopes, "http");
@@ -166,6 +170,7 @@ fn connect(state: &mut AppState, idx: usize) {
                     headers,
                     auth,
                     verify_tls,
+                    proxy: state.settings.proxy.clone(),
                 },
                 wk,
             )
