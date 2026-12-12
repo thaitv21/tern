@@ -68,6 +68,8 @@ pub struct Tab {
     pub saved: Request,
     pub ui: TabUi,
     pub running: Option<Pending<ExecOutput>>,
+    /// Variable scopes and environment at send time, to persist script changes.
+    pub sent_with: Option<(postman_core::vars::VarScopes, Option<Uuid>)>,
     pub last: Option<ExecOutput>,
     /// Increments on each new response (cache key for rendering).
     pub generation: u64,
@@ -85,6 +87,7 @@ impl Tab {
             draft,
             ui: TabUi::default(),
             running: None,
+            sent_with: None,
             last: None,
             generation: 0,
             schema: GraphQlSchemaState::None,

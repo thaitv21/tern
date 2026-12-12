@@ -1,10 +1,10 @@
 //! Response viewer for HTTP/GraphQL tabs.
 
-use crate::exec::LogLevel;
 use crate::highlight::{Lang, pretty_json, pretty_xml};
 use crate::tab::{ResponsePane, Tab};
 use crate::widgets::*;
 use egui::{Color32, RichText, Ui};
+use postman_script::ConsoleLevel as LogLevel;
 
 const MAX_RENDER: usize = 2 * 1024 * 1024;
 
@@ -208,7 +208,8 @@ fn tests_and_console(ui: &mut Ui, tab: &Tab) {
             if out.console.is_empty() && tab.ui.response_pane == ResponsePane::Console {
                 ui.weak("No console output. Use console.log() in scripts.");
             }
-            for (level, line) in &out.console {
+            for c in &out.console {
+                let (level, line) = (&c.level, &c.text);
                 let color = match level {
                     LogLevel::Error => Color32::from_rgb(230, 90, 90),
                     LogLevel::Warn => Color32::from_rgb(230, 170, 60),

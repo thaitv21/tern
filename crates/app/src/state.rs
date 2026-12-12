@@ -493,15 +493,22 @@ impl AppState {
             _ => return,
         }
         let collection = tab.source.and_then(|s| self.workspace.collection(s.collection)).cloned();
+        let scopes = self.scopes_for(tab);
         let input = ExecInput {
             request: tab.draft.clone(),
             collection,
-            scopes: self.scopes_for(tab),
+            scopes: scopes.clone(),
             client: self.client.clone(),
+            script_timeout: std::time::Duration::from_millis(self.settings.script_timeout_ms),
+            iteration: 0,
+            iteration_count: 1,
+            environment_name: self.workspace.active_env().map(|e| e.name.clone()).unwrap_or_default(),
         };
+        let env = self.workspace.active_environment;
         let pending = self.rt.spawn(&self.ctx, execute(input));
         if let Some(tab) = self.tabs.get_mut(idx) {
             tab.running = Some(pending);
+            tab.sent_with = Some((scopes, env));
         }
     }
 
@@ -539,13 +546,17 @@ impl AppState {
                     self.toasts.warn(format!("Cannot write history: {e}"));
                 }
             }
+            if let Some((before, env)) = self.tabs[i].sent_with.take() {
+                let coll = self.tabs[i].source.map(|s| s.collection);
+                self.persist_var_changes(&before, &out.scopes, env, coll);
+            }
             self.tabs[i].last = Some(out);
             let _ = save_cookies(&self.cookies, &self.workspace.local_dir().join("cookies.json"));
         }
         crate::session_ui::poll_sessions(self);
         crate::grpc_ui::poll_grpc(self);
-        if let Some(r) = &mut self.runner {
-            r.poll();
+        if let Some((before, after, env, coll)) = self.runner.as_mut().and_then(|r| r.poll()) {
+            self.persist_var_changes(&before, &after, env, Some(coll));
         }
         for tab in &mut self.tabs {
             if let crate::tab::GraphQlSchemaState::Loading(p) = &tab.schema {
@@ -555,6 +566,46 @@ impl AppState {
                         Err(e) => crate::tab::GraphQlSchemaState::Failed(e),
                     };
                 }
+            }
+        }
+    }
+
+    /// Write variable changes made by scripts back to the environment, collection and globals.
+    pub fn persist_var_changes(
+        &mut self,
+        before: &VarScopes,
+        after: &VarScopes,
+        env: Option<Uuid>,
+        collection: Option<Uuid>,
+    ) {
+        use postman_runner::pipeline::{apply_diff, diff};
+        let env_changes = diff(&before.environment, &after.environment);
+        if !env_changes.is_empty() {
+            if let Some(id) = env {
+                if let Some(e) = self.workspace.environment_mut(id) {
+                    apply_diff(&mut e.variables, &env_changes);
+                }
+                if let Err(e) = self.workspace.save_environment(id) {
+                    self.toasts.error(format!("Cannot save environment: {e}"));
+                }
+            } else {
+                self.toasts.warn("A script set environment variables, but no environment is selected.");
+            }
+        }
+        let coll_changes = diff(&before.collection, &after.collection);
+        if !coll_changes.is_empty() {
+            if let Some(cid) = collection {
+                if let Some(c) = self.workspace.collection_mut(cid) {
+                    apply_diff(&mut c.variables, &coll_changes);
+                }
+                self.save_collection(cid);
+            }
+        }
+        let global_changes = diff(&before.global, &after.global);
+        if !global_changes.is_empty() {
+            apply_diff(&mut self.workspace.globals, &global_changes);
+            if let Err(e) = self.workspace.save_globals() {
+                self.toasts.error(format!("Cannot save globals: {e}"));
             }
         }
     }
