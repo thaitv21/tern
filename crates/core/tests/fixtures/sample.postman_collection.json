@@ -1,0 +1,81 @@
+{
+  "info": {
+    "_postman_id": "5f0d6a2c-1b1e-4c39-9d3e-6a2a7e0b9c01",
+    "name": "Sample API",
+    "description": "Fixture collection",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }] },
+  "event": [
+    { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["console.log('collection pre');"] } }
+  ],
+  "variable": [{ "key": "baseUrl", "value": "https://api.example.com", "type": "string" }],
+  "item": [
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "List users",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('ok', function () {", "  pm.response.to.have.status(200);", "});"] } }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{baseUrl}}/users?page=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["users"],
+              "query": [{ "key": "page", "value": "1" }, { "key": "limit", "value": "10", "disabled": true }]
+            }
+          },
+          "response": [{ "name": "example", "code": 200, "body": "[]" }]
+        },
+        {
+          "name": "Create user",
+          "request": {
+            "auth": { "type": "basic", "basic": [{ "key": "username", "value": "u" }, { "key": "password", "value": "p" }] },
+            "method": "POST",
+            "header": [],
+            "body": { "mode": "raw", "raw": "{\"name\": \"x\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/users"
+          }
+        },
+        {
+          "name": "Upload avatar",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "name", "value": "avatar", "type": "text" },
+                { "key": "file", "type": "file", "src": "/tmp/a.png" }
+              ]
+            },
+            "url": "{{baseUrl}}/users/1/avatar"
+          }
+        }
+      ]
+    },
+    {
+      "name": "GraphQL me",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "graphql", "graphql": { "query": "query { me { id } }", "variables": "{}" } },
+        "url": "{{baseUrl}}/graphql"
+      }
+    },
+    {
+      "name": "Login",
+      "request": {
+        "auth": { "type": "apikey", "apikey": [{ "key": "key", "value": "api_key" }, { "key": "value", "value": "123" }, { "key": "in", "value": "query" }] },
+        "method": "POST",
+        "header": [],
+        "body": { "mode": "urlencoded", "urlencoded": [{ "key": "user", "value": "a" }, { "key": "pass", "value": "b" }] },
+        "url": "{{baseUrl}}/login"
+      }
+    }
+  ]
+}
