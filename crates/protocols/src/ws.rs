@@ -3,6 +3,7 @@
 use crate::error::chain;
 use crate::session::{Direction, Message, Payload, SessionCommand, SessionHandle, SessionSide, Waker, channel};
 use futures_util::{SinkExt, StreamExt};
+use postman_core::settings::ProxySettings;
 use rustls::ClientConfig;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -26,8 +27,8 @@ pub struct WsConfig {
     pub headers: Vec<(String, String)>,
     pub subprotocols: Vec<String>,
     pub verify_tls: bool,
-    /// Proxy settings (custom HTTP/SOCKS5 proxies are tunnelled; `None`/system = direct).
-    pub proxy: postman_core::settings::ProxySettings,
+    /// Proxy settings: custom HTTP/SOCKS5 proxies and system (environment) proxies are tunnelled.
+    pub proxy: ProxySettings,
 }
 
 pub(crate) type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -50,7 +51,7 @@ async fn run(cfg: WsConfig, mut side: SessionSide) {
 async fn session(cfg: &WsConfig, side: &mut SessionSide) -> String {
     side.emit(crate::session::SessionEvent::Connecting);
     let opened = tokio::select! {
-        r = open(&cfg.url, &cfg.headers, &cfg.subprotocols, cfg.verify_tls) => r,
+        r = open(&cfg.url, &cfg.headers, &cfg.subprotocols, cfg.verify_tls, &cfg.proxy) => r,
         _ = wait_close(side) => return "cancelled".into(),
     };
     let (mut ws, info) = match opened {
@@ -154,14 +155,28 @@ pub(crate) async fn wait_close(side: &mut SessionSide) {
     }
 }
 
-/// Open a WebSocket connection with custom headers and subprotocols.
+/// Open a WebSocket connection with custom headers and subprotocols, tunnelling through the
+/// configured proxy when one applies.
 /// Returns the stream and a human readable description of the handshake.
 pub(crate) async fn open(
     url: &str,
     headers: &[(String, String)],
     subprotocols: &[String],
     verify_tls: bool,
+    proxy: &ProxySettings,
 ) -> Result<(WsStream, String), String> {
+    let (ws, info, _) = open_with_proxy(url, headers, subprotocols, verify_tls, proxy).await?;
+    Ok((ws, info))
+}
+
+/// Like [`open`], also returning the proxy address (`host:port`) when the connection is tunnelled.
+pub(crate) async fn open_with_proxy(
+    url: &str,
+    headers: &[(String, String)],
+    subprotocols: &[String],
+    verify_tls: bool,
+    proxy: &ProxySettings,
+) -> Result<(WsStream, String, Option<String>), String> {
     let mut request = url.trim().into_client_request().map_err(|e| format!("invalid WebSocket URL: {e}"))?;
     for (k, v) in headers {
         let name = HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| format!("invalid header name `{k}`"))?;
@@ -174,19 +189,27 @@ pub(crate) async fn open(
             HeaderValue::from_str(&protocols.join(", ")).map_err(|_| "invalid subprotocol value".to_string())?;
         request.headers_mut().insert("Sec-WebSocket-Protocol", value);
     }
-    let connector = if request.uri().scheme_str() == Some("wss") {
-        Some(Connector::Rustls(rustls_config(verify_tls)?))
-    } else {
-        Some(Connector::Plain)
+    let secure = match request.uri().scheme_str() {
+        Some("wss") => true,
+        Some("ws") => false,
+        other => return Err(format!("invalid WebSocket URL: unsupported scheme `{}`", other.unwrap_or(""))),
     };
-    let (ws, resp) = tokio_tungstenite::connect_async_tls_with_config(request, None, true, connector)
+    let host = request.uri().host().ok_or("invalid WebSocket URL: missing host")?.to_string();
+    let port = request.uri().port_u16().unwrap_or(if secure { 443 } else { 80 });
+    let connector = if secure { Connector::Rustls(rustls_config(verify_tls)?) } else { Connector::Plain };
+
+    let tunnel = crate::proxy::connect(&host, port, secure, proxy).await.map_err(|e| e.to_string())?;
+    let (ws, resp) = tokio_tungstenite::client_async_tls_with_config(request, tunnel.stream, None, Some(connector))
         .await
         .map_err(|e| format!("WebSocket handshake failed: {}", chain(&e)))?;
     let mut info = format!("HTTP {}", resp.status());
     if let Some(p) = resp.headers().get("sec-websocket-protocol").and_then(|v| v.to_str().ok()) {
         info.push_str(&format!(", subprotocol: {p}"));
     }
-    Ok((ws, info))
+    if let Some(via) = &tunnel.via {
+        info.push_str(&format!(", via proxy {via}"));
+    }
+    Ok((ws, info, tunnel.via))
 }
 
 /// rustls client configuration shared by the realtime protocols. Uses the platform verifier,

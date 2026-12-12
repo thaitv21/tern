@@ -4,7 +4,7 @@ use crate::error::chain;
 use crate::session::{
     Direction, Message, Payload, SessionCommand, SessionEvent, SessionHandle, SessionSide, Waker, channel,
 };
-use crate::ws::{WsStream, open, wait_close};
+use crate::ws::{WsStream, open_with_proxy, wait_close};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::time::Duration;
@@ -22,7 +22,7 @@ pub struct SocketIoConfig {
     pub headers: Vec<(String, String)>,
     pub auth: Option<Value>,
     pub verify_tls: bool,
-    /// Proxy settings (custom HTTP/SOCKS5 proxies are tunnelled; `None`/system = direct).
+    /// Proxy settings: custom HTTP/SOCKS5 proxies and system (environment) proxies are tunnelled.
     pub proxy: postman_core::settings::ProxySettings,
 }
 
@@ -154,6 +154,8 @@ struct State {
     connected: bool,
     next_ack: u64,
     ping_deadline: Duration,
+    /// Proxy address when the connection is tunnelled.
+    via: Option<String>,
 }
 
 async fn session(cfg: &SocketIoConfig, side: &mut SessionSide) -> String {
@@ -166,18 +168,18 @@ async fn session(cfg: &SocketIoConfig, side: &mut SessionSide) -> String {
         }
     };
     let opened = tokio::select! {
-        r = open(&url, &cfg.headers, &[], cfg.verify_tls) => r,
+        r = open_with_proxy(&url, &cfg.headers, &[], cfg.verify_tls, &cfg.proxy) => r,
         _ = wait_close(side) => return "cancelled".into(),
     };
-    let mut ws = match opened {
-        Ok((ws, _)) => ws,
+    let (mut ws, via) = match opened {
+        Ok((ws, _, via)) => (ws, via),
         Err(e) => {
             side.error(e);
             return "connection failed".into();
         }
     };
 
-    let mut st = State { namespace, connected: false, next_ack: 1, ping_deadline: HANDSHAKE_TIMEOUT };
+    let mut st = State { namespace, connected: false, next_ack: 1, ping_deadline: HANDSHAKE_TIMEOUT, via };
     let mut deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     let mut opened = false;
 
@@ -280,7 +282,11 @@ fn handle_socketio(body: &str, side: &SessionSide, st: &mut State) -> Option<Str
         0 => {
             let sid = p.data.as_ref().and_then(|d| d.get("sid")).and_then(Value::as_str).unwrap_or("?");
             st.connected = true;
-            side.emit(SessionEvent::Connected { info: format!("namespace {}, sid {sid}", st.namespace) });
+            let mut info = format!("namespace {}, sid {sid}", st.namespace);
+            if let Some(via) = &st.via {
+                info.push_str(&format!(", via proxy {via}"));
+            }
+            side.emit(SessionEvent::Connected { info });
         }
         1 => return Some("disconnected by server".into()),
         2 | 5 => {
