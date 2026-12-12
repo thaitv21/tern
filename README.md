@@ -16,19 +16,27 @@ One small binary, instant start-up, no Electron.
 
 Postman-style workflow:
 
-- **Collections** with nested folders, stored as one JSON file per request (git friendly).
+- **Postman-like UI** (dark & light): icon rail, request search (`⌘K`), orange-accented tabs, merged URL bar,
+  bordered tables, line-numbered code views, status bar and a request/script **Console**.
+- **Collections** with nested folders, stored as one JSON file per request (git friendly), each with its own
+  **collection environments** (stored in `<collection>/_environments/`, override the workspace environment).
+- **RESTful helpers**: `:path` variables with a Path Variables table, **OpenAPI 3 / Swagger 2 import**
+  (JSON or YAML, folders per tag, generated example bodies, auth mapping) and a **CRUD scaffold** for a resource.
 - **Postman Collection v2.1 / environment import & export** (unknown fields are preserved),
   **cURL import** and **code snippets** (cURL, fetch, Python requests, Rust reqwest, HTTPie).
 - **Environments, collection variables and globals** with `{{var}}` highlighting (green = defined,
   red = unknown), hover to see values, dynamic variables (`{{$guid}}`, `{{$timestamp}}`, `{{$randomInt}}`, …),
   secret variables kept out of shareable files.
 - **Auth**: Basic, Bearer, API key (header/query), inherited from folder/collection.
-- **Pre-request and test scripts** in JavaScript (QuickJS) with a Postman-compatible `pm.*` API:
+- **Pre-request and post-response scripts** in JavaScript (QuickJS) with **autocomplete** (`pm.*`, chai
+  chains, variable names; `.` or `Ctrl+Space`) and a Postman-compatible `pm.*` API:
   `pm.environment/collectionVariables/globals/variables`, `pm.test`, `pm.expect` (chai subset),
   `pm.response.*`, `pm.request.headers.*`, `postman.setNextRequest`, `console.*`.
 - **Collection Runner** with iterations, delay, CSV/JSON data files, live results and test summary.
 - **History**, **cookie jar** (persisted, with a cookie manager), tabs that survive restarts,
-  dark/light theme, UI scaling, proxy / TLS / timeout / redirect settings.
+  dark/light theme, UI scaling, TLS / timeout / redirect settings.
+- **Proxy**: none / system / custom HTTP, HTTPS or SOCKS5 with authentication and a bypass list; applies to HTTP,
+  GraphQL, SSE, WebSocket and Socket.IO (tunnelled).
 
 ## Build & run
 
@@ -85,6 +93,12 @@ channels. See `docs/superpowers/specs/2026-12-12-postman-rust-design.md` for the
 
 ```bash
 cargo test --workspace
+```
+
+Headless screenshots of the main screens (wgpu, no display needed) are written to `target/screenshots/`:
+
+```bash
+cargo test -p postman-rust snapshots -- --ignored
 ```
 
 Protocol tests run against local servers started inside the tests (wiremock, WebSocket/Socket.IO fakes,
