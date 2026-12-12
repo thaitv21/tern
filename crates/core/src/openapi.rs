@@ -8,6 +8,7 @@
 //! - Query/header/cookie parameters, request bodies (JSON, url-encoded, multipart, raw, binary),
 //!   security requirements (auth) and the first 2xx JSON response example are converted.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
@@ -22,6 +23,9 @@ const METHODS: [&str; 8] = ["get", "put", "post", "delete", "options", "head", "
 const MAX_DEPTH: usize = 6;
 /// Maximum number of `$ref` hops followed when resolving a reference chain.
 const MAX_REF_HOPS: usize = 32;
+/// Maximum number of schema nodes expanded for one generated example. Densely cross-referenced
+/// schemas otherwise grow as `breadth^depth` (megabytes of JSON for a few kilobytes of spec).
+const MAX_EXAMPLE_NODES: usize = 2_000;
 const BASE_URL_VAR: &str = "baseUrl";
 
 /// Whether `text` looks like an OpenAPI/Swagger document (JSON or YAML).
@@ -30,8 +34,11 @@ pub fn detect(text: &str) -> bool {
     if t.starts_with('{') {
         return match serde_json::from_str::<Value>(t) {
             Ok(v) => v.get("openapi").is_some() || v.get("swagger").is_some(),
-            // Malformed JSON that mentions the fields: let `import` report a helpful error.
-            Err(_) => t.contains("\"openapi\"") || t.contains("\"swagger\""),
+            // A YAML flow mapping or malformed JSON that mentions the fields: let `import` parse it
+            // or report a helpful error.
+            Err(_) => {
+                ["openapi", "swagger"].iter().any(|k| t.contains(&format!("\"{k}\"")) || t.contains(&format!("{k}:")))
+            }
         };
     }
     t.lines().any(|line| {
@@ -59,18 +66,26 @@ fn parse_document(text: &str) -> Result<Value> {
         return Err(invalid("the OpenAPI document is empty"));
     }
     let v = if t.starts_with('{') {
-        serde_json::from_str::<Value>(t).map_err(|e| invalid(format!("invalid OpenAPI JSON: {e}")))?
+        match serde_json::from_str::<Value>(t) {
+            Ok(v) => v,
+            // `{openapi: 3.0.0, ...}` is a YAML flow mapping, not JSON: report the JSON error only
+            // when the YAML parser rejects it too.
+            Err(e) => parse_yaml(t).map_err(|_| invalid(format!("invalid OpenAPI JSON: {e}")))?,
+        }
     } else {
-        let mut y: serde_yaml_ng::Value =
-            serde_yaml_ng::from_str(t).map_err(|e| invalid(format!("invalid OpenAPI YAML: {e}")))?;
-        // Resolve `<<: *anchor` merge keys; a failure only leaves them as plain keys.
-        let _ = y.apply_merge();
-        yaml_to_json(y)
+        parse_yaml(t).map_err(|e| invalid(format!("invalid OpenAPI YAML: {e}")))?
     };
     if !v.is_object() {
         return Err(invalid("an OpenAPI document must be an object with an `openapi` or `swagger` field"));
     }
     Ok(v)
+}
+
+fn parse_yaml(text: &str) -> std::result::Result<Value, serde_yaml_ng::Error> {
+    let mut y: serde_yaml_ng::Value = serde_yaml_ng::from_str(text)?;
+    // Resolve `<<: *anchor` merge keys; a failure only leaves them as plain keys.
+    let _ = y.apply_merge();
+    Ok(yaml_to_json(y))
 }
 
 fn yaml_to_json(v: serde_yaml_ng::Value) -> Value {
@@ -111,7 +126,7 @@ enum Mode {
     Response,
 }
 
-fn str_of<'a>(v: Option<&'a Value>) -> &'a str {
+fn str_of(v: Option<&Value>) -> &str {
     v.and_then(Value::as_str).unwrap_or("")
 }
 
@@ -248,6 +263,8 @@ struct Spec<'a> {
     root: &'a Value,
     v2: bool,
     schemes: Option<&'a Map<String, Value>>,
+    /// Schema nodes left for the example being generated (see [`MAX_EXAMPLE_NODES`]).
+    budget: Cell<usize>,
 }
 
 impl<'a> Spec<'a> {
@@ -282,7 +299,7 @@ impl<'a> Spec<'a> {
         } else {
             root.pointer("/components/securitySchemes").and_then(Value::as_object)
         };
-        Ok(Self { root, v2, schemes })
+        Ok(Self { root, v2, schemes, budget: Cell::new(MAX_EXAMPLE_NODES) })
     }
 
     /// Target of a local `$ref` (`#/components/schemas/Pet`).
@@ -617,9 +634,8 @@ impl<'a> Spec<'a> {
             }
             m if is_binary_media(m) => (Body::Binary { path: String::new() }, header(true)),
             _ => {
-                let example = media_example
-                    .or_else(|| schema.map(|s| self.example(s, 0, &mut vec![], Mode::Request)))
-                    .filter(|v| !v.is_null());
+                let example =
+                    media_example.or_else(|| schema.map(|s| self.sample(s, 0, Mode::Request))).filter(|v| !v.is_null());
                 let lang = if essence(mt) == "*/*" && example.as_ref().is_some_and(|v| !v.is_string()) {
                     RawLang::Json
                 } else {
@@ -697,9 +713,11 @@ impl<'a> Spec<'a> {
             return (Body::Binary { path: String::new() }, Some((mt, true)));
         }
         let lang = raw_lang(&mt);
-        let example = p.get("x-example").or_else(|| p.get("example")).cloned().or_else(|| {
-            p.get("schema").map(|s| self.example(s, 0, &mut vec![], Mode::Request)).filter(|v| !v.is_null())
-        });
+        let example = p
+            .get("x-example")
+            .or_else(|| p.get("example"))
+            .cloned()
+            .or_else(|| p.get("schema").map(|s| self.sample(s, 0, Mode::Request)).filter(|v| !v.is_null()));
         let text = match example {
             Some(Value::String(s)) => s,
             Some(v) if lang == RawLang::Json => pretty(&v),
@@ -738,10 +756,8 @@ impl<'a> Spec<'a> {
                 };
                 let file =
                     is_binary(resolved) || resolved.get("items").map(|i| is_binary(self.resolve(i))).unwrap_or(false);
-                let value = example
-                    .and_then(|e| e.get(&name))
-                    .cloned()
-                    .unwrap_or_else(|| self.example(s, 1, &mut vec![], Mode::Request));
+                let value =
+                    example.and_then(|e| e.get(&name)).cloned().unwrap_or_else(|| self.sample(s, 1, Mode::Request));
                 FormField {
                     value: scalar_string(&value),
                     description: str_of(resolved.get("description")).to_string(),
@@ -809,7 +825,7 @@ impl<'a> Spec<'a> {
                 match from_examples {
                     Some(found) => found,
                     None => match resp.get("schema") {
-                        Some(s) => ("application/json".to_string(), self.example(s, 0, &mut vec![], Mode::Response)),
+                        Some(s) => ("application/json".to_string(), self.sample(s, 0, Mode::Response)),
                         None => continue,
                     },
                 }
@@ -825,7 +841,7 @@ impl<'a> Spec<'a> {
                 let body = match self.media_example(media) {
                     Some(v) => v,
                     None => match media.get("schema") {
-                        Some(s) => self.example(s, 0, &mut vec![], Mode::Response),
+                        Some(s) => self.sample(s, 0, Mode::Response),
                         None => continue,
                     },
                 };
@@ -854,8 +870,19 @@ impl<'a> Spec<'a> {
 
     // ---- schema examples ----
 
+    /// Generate an example value for `schema` with a fresh node budget.
+    fn sample(&self, schema: &'a Value, depth: usize, mode: Mode) -> Value {
+        self.budget.set(MAX_EXAMPLE_NODES);
+        self.example(schema, depth, &mut vec![], mode)
+    }
+
     /// Generate an example value for `schema`. `stack` holds the `$ref`s being expanded (cycle guard).
     fn example(&self, schema: &'a Value, depth: usize, stack: &mut Vec<&'a str>, mode: Mode) -> Value {
+        let left = self.budget.get();
+        if left == 0 {
+            return self.empty_like(self.resolve(schema));
+        }
+        self.budget.set(left - 1);
         if let Some(r) = schema.get("$ref").and_then(Value::as_str) {
             let Some(target) = self.lookup(r) else { return Value::Null };
             if stack.contains(&r) || depth > MAX_DEPTH {
@@ -1024,6 +1051,9 @@ mod tests {
         assert!(detect("---\nopenapi: 3.1.0\ninfo: {}\n"));
         assert!(!detect(r#"{"info": {"name": "x"}, "item": []}"#));
         assert!(!detect("curl https://example.com"));
+        let flow = "{openapi: 3.0.0, info: {title: Flow}, paths: {}}";
+        assert!(detect(flow));
+        assert_eq!(import(flow).unwrap().name, "Flow");
     }
 
     #[test]
@@ -1241,22 +1271,22 @@ components:
                 "Map": { "type": "object", "additionalProperties": { "type": "string", "format": "uri" } }
             }}
         });
-        let spec = Spec { root: &root, v2: false, schemes: None };
+        let spec = Spec { root: &root, v2: false, schemes: None, budget: Cell::new(MAX_EXAMPLE_NODES) };
         let node = json!({"$ref": "#/components/schemas/Node"});
-        let v = spec.example(&node, 0, &mut vec![], Mode::Request);
+        let v = spec.sample(&node, 0, Mode::Request);
         assert_eq!(v["value"], 0);
         assert_eq!(v["next"], json!({}));
         assert_eq!(v["children"], json!([{}]));
         let shape = json!({"$ref": "#/components/schemas/Shape"});
-        assert_eq!(spec.example(&shape, 0, &mut vec![], Mode::Request), json!({"r": 0}));
+        assert_eq!(spec.sample(&shape, 0, Mode::Request), json!({"r": 0}));
         let map = json!({"$ref": "#/components/schemas/Map"});
-        assert_eq!(spec.example(&map, 0, &mut vec![], Mode::Request), json!({"key": "https://example.com"}));
+        assert_eq!(spec.sample(&map, 0, Mode::Request), json!({"key": "https://example.com"}));
         // Deeply nested inline objects stop at the depth limit.
         let mut deep = json!({"type": "string"});
         for _ in 0..10 {
             deep = json!({"type": "object", "properties": {"a": deep}});
         }
-        let v = spec.example(&deep, 0, &mut vec![], Mode::Request);
+        let v = spec.sample(&deep, 0, Mode::Request);
         let mut cur = &v;
         let mut levels = 0;
         while let Some(next) = cur.get("a") {
@@ -1265,6 +1295,36 @@ components:
         }
         assert_eq!(levels, MAX_DEPTH);
         assert_eq!(*cur, json!({}));
+    }
+
+    #[test]
+    fn densely_cross_referenced_schemas_stay_bounded() {
+        // Every schema references every other one: without a budget the example tree grows as n^depth.
+        let n = 12;
+        let schemas: Map<String, Value> = (0..n)
+            .map(|i| {
+                let props: Map<String, Value> =
+                    (0..n).map(|j| (format!("p{j}"), json!({"$ref": format!("#/components/schemas/S{j}")}))).collect();
+                (format!("S{i}"), json!({"type": "object", "properties": props}))
+            })
+            .collect();
+        let doc = json!({
+            "openapi": "3.0.0",
+            "info": {"title": "Dense"},
+            "paths": {"/a": {"post": {
+                "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/S0"}}}},
+                "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/S0"}}}}}
+            }}},
+            "components": {"schemas": schemas}
+        });
+        let started = std::time::Instant::now();
+        let c = import(&doc.to_string()).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+        let (r, h) = http(&c, "POST /a");
+        let Body::Raw { text, .. } = &h.body else { panic!("expected a raw body") };
+        assert!(text.len() < 1_000_000, "request body is {} bytes", text.len());
+        assert!(serde_json::from_str::<Value>(text).unwrap()["p1"].is_object());
+        assert!(r.extra["response"][0]["body"].as_str().unwrap().len() < 1_000_000);
     }
 
     #[test]
