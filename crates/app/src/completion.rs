@@ -622,24 +622,28 @@ fn var_candidates(scopes: Option<&VarScopes>, with_dynamic: bool, suffix: &str) 
     out
 }
 
-/// Keep candidates matching `prefix` (case-insensitive): prefix matches first, then substring
-/// matches, each group in table order. A lone exact match is dropped (nothing left to complete).
+/// Keep candidates matching `prefix` (case-insensitive): exact matches first, then prefix
+/// matches, then substring matches, each group in table order. A lone exact match is dropped
+/// (nothing left to complete).
 fn filter(items: Vec<Candidate>, prefix: &str) -> Vec<Candidate> {
     let p = prefix.to_lowercase();
-    let (mut starts, mut contains) = (Vec::new(), Vec::new());
+    let (mut exact, mut starts, mut contains) = (Vec::new(), Vec::new(), Vec::new());
     for c in items {
         let l = c.label.to_lowercase();
-        if l.starts_with(&p) {
+        if !p.is_empty() && l == p {
+            exact.push(c);
+        } else if l.starts_with(&p) {
             starts.push(c);
         } else if l.contains(&p) {
             contains.push(c);
         }
     }
-    starts.extend(contains);
-    if starts.len() == 1 && starts[0].label == prefix {
-        starts.clear();
+    exact.extend(starts);
+    exact.extend(contains);
+    if exact.len() == 1 && exact[0].label == prefix {
+        exact.clear();
     }
-    starts
+    exact
 }
 
 const VAR_ACCESSORS: &[&str] = &["get", "set", "unset", "has"];
@@ -803,6 +807,12 @@ struct Popup {
 
 const MAX_VISIBLE: usize = 10;
 
+/// Keys the editor keeps while focused: Tab indents, arrows move the caret, and Escape is kept
+/// (instead of surrendering focus) while the suggestion popup is open.
+fn editor_filter(popup_open: bool) -> egui::EventFilter {
+    egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: popup_open }
+}
+
 fn set_cursor(ctx: &egui::Context, id: egui::Id, idx: usize) {
     let mut st = TextEditState::load(ctx, id).unwrap_or_default();
     st.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(idx))));
@@ -896,6 +906,7 @@ pub fn script_editor(
                 .desired_rows(rows)
                 .desired_width(f32::INFINITY)
                 .lock_focus(true)
+                .event_filter(editor_filter(pop.open))
                 .frame(egui::Frame::NONE.inner_margin(Margin { left: gutter as i8, right: 6, top: 6, bottom: 6 }))
                 .layouter(&mut layouter)
                 .show(ui)
@@ -1012,6 +1023,9 @@ pub fn script_editor(
     if accepted {
         response.mark_changed();
     }
+    // egui drops focus on Escape at the start of the next pass unless the focused widget's
+    // filter claims the key: claim it while the popup is open so Esc only closes the popup.
+    ctx.memory_mut(|m| m.set_focus_lock_filter(edit_id, editor_filter(pop.open)));
     ctx.data_mut(|d| d.insert_temp(popup_id, pop));
     response
 }
@@ -1201,6 +1215,9 @@ mod tests {
         let l = labels("pm.environment.Set", None);
         // "set" and "unset" both match, prefix match first.
         assert_eq!(l, vec!["set".to_string(), "unset".to_string()]);
+        // An exact match is ranked before longer prefix matches.
+        let l = labels("pm.expect(1).to.be.a", None);
+        assert_eq!(l.first().map(String::as_str), Some("a"), "{l:?}");
     }
 
     #[test]
