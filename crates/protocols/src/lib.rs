@@ -5,6 +5,7 @@ pub mod graphql;
 pub mod grpc;
 pub mod http;
 pub mod mqtt;
+pub mod proxy;
 pub mod raw;
 pub mod session;
 pub mod socketio;
