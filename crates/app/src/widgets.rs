@@ -321,7 +321,8 @@ pub(crate) fn table_header(ui: &mut Ui, cols: &[(&str, f32)], link: Option<&str>
         let galley = ui.fonts_mut(|f| f.layout_no_wrap(link.to_string(), font.clone(), p.info));
         let lw = galley.size().x + 16.0;
         let lrect = Rect::from_min_max(pos2(rect.right() - lw, rect.top()), pos2(rect.right(), rect.bottom() - 1.0));
-        let resp = ui.interact(lrect, ui.scope_id().with(("table_link", link)), Sense::click());
+        // `scope_id` is shared by sibling tables (frame children of one parent): use an auto id.
+        let resp = ui.interact(lrect, ui.auto_id_with(("table_link", link)), Sense::click());
         ui.painter().rect_filled(lrect.shrink(1.0), 0.0, p.input);
         let color = if resp.hovered() { p.text } else { p.info };
         ui.painter().text(lrect.center(), Align2::CENTER_CENTER, link, font, color);
@@ -375,7 +376,7 @@ fn focus_ring(ui: &Ui, rect: Rect, resp: &Response) {
 }
 
 /// Move keyboard focus to the text editor `id` with the cursor at the end of its text.
-fn focus_at_end(ui: &Ui, id: egui::Id, len: usize) {
+pub(crate) fn focus_at_end(ui: &Ui, id: egui::Id, len: usize) {
     let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(len))));
     state.store(ui.ctx(), id);
@@ -495,29 +496,9 @@ pub fn bulk_edit(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>) -> bool {
     theme::boxed(ui).show(ui, |ui| bulk_editor(ui, id, rows, false)).inner
 }
 
-fn bulk_editor(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>, in_box: bool) -> bool {
-    let p = pal(ui);
-    let mut text: String = rows
-        .iter()
-        .map(|r| format!("{}{}: {}", if r.enabled { "" } else { "//" }, r.key, r.value))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let resp = ui.add(
-        TextEdit::multiline(&mut text)
-            .id_salt(("bulk_edit", id, in_box))
-            .code_editor()
-            .frame(egui::Frame::NONE)
-            .margin(Margin::symmetric(10, 8))
-            .hint_text(RichText::new("Rows are separated by new lines\nKeys and values are separated by :\nPrepend // to any row you want to add but keep disabled").color(p.text_faint))
-            .desired_rows(6)
-            .desired_width(f32::INFINITY),
-    );
-    if !resp.changed() {
-        return false;
-    }
-    let old = std::mem::take(rows);
-    *rows = text
-        .lines()
+/// Parse bulk-edit text into rows, keeping descriptions of keys found in `old`.
+fn parse_bulk(text: &str, old: &[KeyValue]) -> Vec<KeyValue> {
+    text.lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             let (enabled, l) = match l.trim_start().strip_prefix("//") {
@@ -532,8 +513,40 @@ fn bulk_editor(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>, in_box: bool) ->
             let description = old.iter().find(|o| o.key == k).map(|o| o.description.clone()).unwrap_or_default();
             KeyValue { key: k, value: v, enabled, description }
         })
-        .collect();
-    true
+        .collect()
+}
+
+fn bulk_editor(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>, in_box: bool) -> bool {
+    let p = pal(ui);
+    let edit_id = ui.make_persistent_id(("bulk_edit", id, in_box));
+    // Keep the text being typed (blank lines, a key without ":" yet, ...) as long as it still
+    // describes the current rows; regenerate it when the rows were changed elsewhere.
+    let buf_id = edit_id.with("buffer");
+    let stored: Option<String> = ui.data(|d| d.get_temp(buf_id));
+    let mut text = match stored {
+        Some(t) if parse_bulk(&t, rows) == *rows => t,
+        _ => rows
+            .iter()
+            .map(|r| format!("{}{}: {}", if r.enabled { "" } else { "//" }, r.key, r.value))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    let resp = ui.add(
+        TextEdit::multiline(&mut text)
+            .id(edit_id)
+            .code_editor()
+            .frame(egui::Frame::NONE)
+            .margin(Margin::symmetric(10, 8))
+            .hint_text(RichText::new("Rows are separated by new lines\nKeys and values are separated by :\nPrepend // to any row you want to add but keep disabled").color(p.text_faint))
+            .desired_rows(6)
+            .desired_width(f32::INFINITY),
+    );
+    let changed = resp.changed();
+    if changed {
+        *rows = parse_bulk(&text, rows);
+    }
+    ui.data_mut(|d| d.insert_temp(buf_id, text));
+    changed
 }
 
 // ---------------------------------------------------------------------------------------------

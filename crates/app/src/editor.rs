@@ -236,6 +236,13 @@ fn normalize_script_pane(tui: &mut TabUi) {
 // HTTP
 
 pub fn http_editor(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec<EditorAction>) {
+    // Scope widget state (text cursors, undo history, table ghost rows) to the tab, so switching
+    // tabs never carries focus or edits over to another request.
+    ui.push_id(tab.id, |ui| http_editor_inner(ui, tab, ctx, actions));
+}
+
+fn http_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec<EditorAction>) {
+    normalize_path_vars(tab);
     header_row(ui, tab, ctx, actions, true);
     let running = tab.running.is_some();
     let Tab { draft, ui: tui, .. } = tab;
@@ -314,12 +321,26 @@ pub fn http_editor(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Ve
     });
 }
 
-/// Keep `path_vars` in step with the `:name` segments of the URL.
-fn sync_path_vars(h: &mut HttpRequest) {
+/// Keep `path_vars` in step with the `:name` segments of the URL. Returns true when it changed.
+fn sync_path_vars(h: &mut HttpRequest) -> bool {
     let names = path_var_names(&h.url);
     let same = names.len() == h.path_vars.len() && names.iter().zip(&h.path_vars).all(|(n, kv)| *n == kv.key);
     if !same {
         h.path_vars = path_vars_from_url(&h.url, &h.path_vars);
+    }
+    !same
+}
+
+/// Bring the path variables of a freshly opened request in step with its URL without marking
+/// the tab as modified (requests saved before path variables existed have none stored).
+fn normalize_path_vars(tab: &mut Tab) {
+    let clean = !tab.is_dirty();
+    if let RequestKind::Http(h) = &mut tab.draft.kind
+        && sync_path_vars(h)
+        && clean
+        && let RequestKind::Http(saved) = &mut tab.saved.kind
+    {
+        sync_path_vars(saved);
     }
 }
 
@@ -517,22 +538,13 @@ fn multipart_editor(ui: &mut Ui, parts: &mut Vec<FormPart>, scopes: &VarScopes) 
             let col = if k.changed() { "k" } else { "v" };
             let len = if k.changed() { key.chars().count() } else { value.chars().count() };
             parts.push(FormPart { key, value, ..FormPart::default() });
-            focus_end(ui, base.with((col, parts.len() - 1)), len);
+            crate::widgets::focus_at_end(ui, base.with((col, parts.len() - 1)), len);
         }
         ui.data_mut(|d| d.insert_temp(ghost_id, ghost));
         if let Some(i) = remove {
             parts.remove(i);
         }
     });
-}
-
-/// Move keyboard focus to the text editor `id` with the cursor at the end of its text.
-fn focus_end(ui: &Ui, id: egui::Id, len: usize) {
-    use egui::text::{CCursor, CCursorRange};
-    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(len))));
-    state.store(ui.ctx(), id);
-    ui.memory_mut(|m| m.request_focus(id));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -701,6 +713,11 @@ fn pane_header(ui: &mut Ui, text: &str) {
 }
 
 pub fn graphql_editor(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec<EditorAction>) {
+    // Per-tab widget state, see `http_editor`.
+    ui.push_id(tab.id, |ui| graphql_editor_inner(ui, tab, ctx, actions));
+}
+
+fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec<EditorAction>) {
     header_row(ui, tab, ctx, actions, true);
     let running = tab.running.is_some();
     let Tab { draft, ui: tui, schema, .. } = tab;
