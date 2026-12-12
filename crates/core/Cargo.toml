@@ -20,6 +20,7 @@ shell-words = "1"
 directories = "6"
 percent-encoding = "2"
 url = "2"
+serde_yaml_ng = "0.10"
 
 [dev-dependencies]
 tempfile.workspace = true

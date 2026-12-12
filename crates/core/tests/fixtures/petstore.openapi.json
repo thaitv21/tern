@@ -1,0 +1,211 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Petstore",
+    "description": "A small pet store used to test the OpenAPI importer.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://{env}.petstore.example.com/{version}/",
+      "variables": {
+        "env": { "default": "api", "enum": ["api", "staging"] },
+        "version": { "default": "v1" }
+      }
+    }
+  ],
+  "tags": [
+    { "name": "pets", "description": "Everything about your pets" },
+    { "name": "store", "description": "Access to store orders" }
+  ],
+  "security": [{ "bearerAuth": [] }],
+  "paths": {
+    "/pets": {
+      "get": {
+        "tags": ["pets"],
+        "summary": "List all pets",
+        "operationId": "listPets",
+        "description": "Returns every pet the store knows about.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many items to return",
+            "required": false,
+            "schema": { "type": "integer", "format": "int32", "example": 20 }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "enum": ["available", "sold"] }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A paged array of pets",
+            "content": {
+              "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Pet" } } }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": ["pets"],
+        "summary": "Create a pet",
+        "operationId": "createPet",
+        "requestBody": { "$ref": "#/components/requestBodies/PetBody" },
+        "responses": {
+          "201": { "description": "Created" },
+          "default": { "description": "Unexpected error" }
+        }
+      }
+    },
+    "/pets/{petId}": {
+      "parameters": [{ "$ref": "#/components/parameters/PetId" }],
+      "get": {
+        "tags": ["pets"],
+        "operationId": "showPetById",
+        "responses": {
+          "404": { "description": "Not found" },
+          "200": {
+            "description": "Expected response to a valid request",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "rex": { "$ref": "#/components/examples/Rex" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["pets"],
+        "security": [{ "api_key": [] }],
+        "responses": { "204": { "description": "Deleted" } }
+      }
+    },
+    "/pets/{petId}/photo": {
+      "post": {
+        "tags": ["pets"],
+        "summary": "Upload a photo",
+        "parameters": [{ "$ref": "#/components/parameters/PetId" }],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "caption": { "type": "string", "example": "At the beach" },
+                  "file": { "type": "string", "format": "binary" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Uploaded" } }
+      }
+    },
+    "/login": {
+      "post": {
+        "summary": "Login",
+        "security": [],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["username"],
+                "properties": {
+                  "username": { "type": "string", "description": "Account name" },
+                  "password": { "type": "string", "format": "password" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Logged in" } }
+      }
+    },
+    "/store/inventory": {
+      "get": {
+        "tags": ["store"],
+        "summary": "Get inventory",
+        "parameters": [
+          { "name": "X-Request-Id", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" }, "example": "abc-123" },
+          { "name": "Accept", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Inventory counts",
+            "content": {
+              "application/json": { "example": { "available": 3, "sold": 1 } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "PetId": {
+        "name": "petId",
+        "in": "path",
+        "required": true,
+        "description": "The id of the pet",
+        "schema": { "type": "string", "example": "42" }
+      }
+    },
+    "requestBodies": {
+      "PetBody": {
+        "required": true,
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/NewPet" } },
+          "application/xml": { "schema": { "$ref": "#/components/schemas/NewPet" } }
+        }
+      }
+    },
+    "examples": {
+      "Rex": { "summary": "A dog", "value": { "id": 42, "name": "Rex" } }
+    },
+    "schemas": {
+      "NewPet": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["dog", "cat"] },
+          "birthday": { "type": "string", "format": "date" },
+          "chipId": { "type": "string", "format": "uuid" },
+          "weight": { "type": "number", "minimum": 1 },
+          "owner": { "$ref": "#/components/schemas/Owner" }
+        }
+      },
+      "Pet": {
+        "allOf": [
+          { "$ref": "#/components/schemas/NewPet" },
+          {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer", "format": "int64", "readOnly": true },
+              "createdAt": { "type": "string", "format": "date-time", "readOnly": true }
+            }
+          }
+        ]
+      },
+      "Owner": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "vip": { "type": "boolean" },
+          "pets": { "type": "array", "items": { "$ref": "#/components/schemas/Pet" } }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" },
+      "api_key": { "type": "apiKey", "in": "header", "name": "X-API-Key" }
+    }
+  }
+}
