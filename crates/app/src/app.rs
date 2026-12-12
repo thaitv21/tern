@@ -165,10 +165,11 @@ fn shortcuts(state: &mut AppState, shell: &mut Shell) {
         let i = state.active;
         state.request_close_tab(i);
     }
-    if ctx.input_mut(|i| i.consume_shortcut(&sc(Key::Comma))) {
+    // Don't replace an open dialog (e.g. a pending "unsaved changes" confirmation).
+    if ctx.input_mut(|i| i.consume_shortcut(&sc(Key::Comma))) && state.dialog.is_none() {
         state.dialog = Some(Dialog::settings(state));
     }
-    if ctx.input_mut(|i| i.consume_shortcut(&sc(Key::K))) {
+    if ctx.input_mut(|i| i.consume_shortcut(&sc(Key::K))) && state.dialog.is_none() {
         shell.search.focus = true;
         shell.search.open = true;
     }
@@ -194,6 +195,11 @@ fn current_collection(state: &AppState) -> Option<Uuid> {
 }
 
 fn open_runner(state: &mut AppState) {
+    // Replacing a running runner would drop (and cancel) its run.
+    if state.runner.as_ref().is_some_and(|r| r.is_running()) {
+        state.toasts.info("A collection run is in progress.");
+        return;
+    }
     match current_collection(state) {
         Some(c) => state.runner = Some(crate::runner_ui::RunnerWindow::new(state, c, None)),
         None => state.toasts.warn("Create or import a collection first."),
@@ -301,6 +307,10 @@ fn header(ui: &mut Ui, state: &mut AppState, search: &mut Search) {
         ui.scope_builder(UiBuilder::new().max_rect(srect).layout(Layout::left_to_right(Align::Center)), |ui| {
             search_box(ui, state, search, w);
         });
+    } else {
+        // The field is hidden on very narrow windows: drop a pending Cmd/Ctrl+K focus request.
+        search.focus = false;
+        search.open = false;
     }
 }
 
@@ -548,11 +558,12 @@ fn status_bar(ui: &mut Ui, state: &mut AppState) {
         if status_toggle(ui, "🍪 Cookies", false).clicked() {
             state.dialog = Some(Dialog::Cookies { filter: String::new() });
         }
-        let running = state.runner.is_some();
-        if status_toggle(ui, "▶ Runner", running).clicked() {
-            if running {
+        let open = state.runner.is_some();
+        if status_toggle(ui, "▶ Runner", open).clicked() {
+            // Dropping the runner cancels its run, so only close an idle one.
+            if state.runner.as_ref().is_some_and(|r| !r.is_running()) {
                 state.runner = None;
-            } else {
+            } else if !open {
                 open_runner(state);
             }
         }
