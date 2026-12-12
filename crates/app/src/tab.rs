@@ -44,7 +44,6 @@ pub struct TabUi {
     pub raw_response: bool,
     pub bulk_headers: bool,
     pub bulk_params: bool,
-    pub response_filter: String,
     /// Cached pretty/highlighted response body (generation, text).
     pub pretty_cache: Option<(u64, String)>,
     pub show_schema: bool,

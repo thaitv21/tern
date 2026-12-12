@@ -76,10 +76,10 @@ pub fn show(ui: &mut Ui, tab: &mut Tab) -> bool {
         ui.separator();
         ui.weak(&resp.version);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Save…").on_hover_text("Save response body to a file").clicked() {
-                if let Some(p) = rfd::FileDialog::new().set_file_name(suggest_name(resp)).save_file() {
-                    let _ = std::fs::write(p, &resp.body);
-                }
+            if ui.small_button("Save…").on_hover_text("Save response body to a file").clicked()
+                && let Some(p) = rfd::FileDialog::new().set_file_name(suggest_name(resp)).save_file()
+            {
+                let _ = std::fs::write(p, &resp.body);
             }
             if ui.small_button("Copy").clicked() {
                 ui.ctx().copy_text(resp.body_text());

@@ -94,10 +94,10 @@ impl AppState {
                 });
                 let mut tab = Tab::new(t.draft, source);
                 tab.saved = if source.is_some() { t.saved } else { tab.saved.clone() };
-                if let Some(s) = source {
-                    if let Some(r) = state.workspace.collection(s.collection).and_then(|c| c.find_request(s.request)) {
-                        tab.saved = r.clone();
-                    }
+                if let Some(s) = source
+                    && let Some(r) = state.workspace.collection(s.collection).and_then(|c| c.find_request(s.request))
+                {
+                    tab.saved = r.clone();
                 }
                 state.tabs.push(tab);
             }
@@ -224,10 +224,6 @@ impl AppState {
     }
 
     // ---------------------------------------------------------------- tabs
-
-    pub fn active_tab(&mut self) -> Option<&mut Tab> {
-        self.tabs.get_mut(self.active)
-    }
 
     pub fn open_request(&mut self, collection: Uuid, request: Uuid) {
         if let Some(i) = self.tabs.iter().position(|t| t.source == Some(TabSource { collection, request })) {
@@ -414,12 +410,12 @@ impl AppState {
             return;
         }
         let Some(cid) = self.workspace.collection_of(id).map(|c| c.id) else { return };
-        if let Some(c) = self.workspace.collection_mut(cid) {
-            if let Some(item) = c.find(id) {
-                let mut dup = item.duplicate();
-                dup.set_name(format!("{} Copy", item.name()));
-                c.insert_after(id, dup);
-            }
+        if let Some(c) = self.workspace.collection_mut(cid)
+            && let Some(item) = c.find(id)
+        {
+            let mut dup = item.duplicate();
+            dup.set_name(format!("{} Copy", item.name()));
+            c.insert_after(id, dup);
         }
         self.save_collection(cid);
     }
@@ -513,10 +509,10 @@ impl AppState {
     }
 
     pub fn cancel_tab(&mut self, idx: usize) {
-        if let Some(t) = self.tabs.get_mut(idx) {
-            if let Some(p) = t.running.take() {
-                p.abort();
-            }
+        if let Some(t) = self.tabs.get_mut(idx)
+            && let Some(p) = t.running.take()
+        {
+            p.abort();
         }
     }
 
@@ -559,13 +555,13 @@ impl AppState {
             self.persist_var_changes(&before, &after, env, Some(coll));
         }
         for tab in &mut self.tabs {
-            if let crate::tab::GraphQlSchemaState::Loading(p) = &tab.schema {
-                if let Some(res) = p.take() {
-                    tab.schema = match res {
-                        Ok(s) => crate::tab::GraphQlSchemaState::Loaded(s),
-                        Err(e) => crate::tab::GraphQlSchemaState::Failed(e),
-                    };
-                }
+            if let crate::tab::GraphQlSchemaState::Loading(p) = &tab.schema
+                && let Some(res) = p.take()
+            {
+                tab.schema = match res {
+                    Ok(s) => crate::tab::GraphQlSchemaState::Loaded(s),
+                    Err(e) => crate::tab::GraphQlSchemaState::Failed(e),
+                };
             }
         }
     }
@@ -593,13 +589,13 @@ impl AppState {
             }
         }
         let coll_changes = diff(&before.collection, &after.collection);
-        if !coll_changes.is_empty() {
-            if let Some(cid) = collection {
-                if let Some(c) = self.workspace.collection_mut(cid) {
-                    apply_diff(&mut c.variables, &coll_changes);
-                }
-                self.save_collection(cid);
+        if !coll_changes.is_empty()
+            && let Some(cid) = collection
+        {
+            if let Some(c) = self.workspace.collection_mut(cid) {
+                apply_diff(&mut c.variables, &coll_changes);
             }
+            self.save_collection(cid);
         }
         let global_changes = diff(&before.global, &after.global);
         if !global_changes.is_empty() {

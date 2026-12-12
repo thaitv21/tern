@@ -791,15 +791,15 @@ impl Default for Collection {
     }
 }
 
-fn find_in<'a>(items: &'a [Item], id: Uuid) -> Option<&'a Item> {
+fn find_in(items: &[Item], id: Uuid) -> Option<&Item> {
     for item in items {
         if item.id() == id {
             return Some(item);
         }
-        if let Item::Folder(f) = item {
-            if let Some(found) = find_in(&f.items, id) {
-                return Some(found);
-            }
+        if let Item::Folder(f) = item
+            && let Some(found) = find_in(&f.items, id)
+        {
+            return Some(found);
         }
     }
     None
@@ -810,10 +810,10 @@ fn find_in_mut(items: &mut [Item], id: Uuid) -> Option<&mut Item> {
         if item.id() == id {
             return Some(item);
         }
-        if let Item::Folder(f) = item {
-            if let Some(found) = find_in_mut(&mut f.items, id) {
-                return Some(found);
-            }
+        if let Item::Folder(f) = item
+            && let Some(found) = find_in_mut(&mut f.items, id)
+        {
+            return Some(found);
         }
     }
     None
@@ -840,10 +840,10 @@ fn remove_in(items: &mut Vec<Item>, id: Uuid) -> Option<Item> {
         return Some(items.remove(pos));
     }
     for item in items.iter_mut() {
-        if let Item::Folder(f) = item {
-            if let Some(removed) = remove_in(&mut f.items, id) {
-                return Some(removed);
-            }
+        if let Item::Folder(f) = item
+            && let Some(removed) = remove_in(&mut f.items, id)
+        {
+            return Some(removed);
         }
     }
     None
@@ -965,10 +965,10 @@ impl Collection {
                 return true;
             }
             for i in items.iter_mut() {
-                if let Item::Folder(f) = i {
-                    if go(&mut f.items, id, delta) {
-                        return true;
-                    }
+                if let Item::Folder(f) = i
+                    && go(&mut f.items, id, delta)
+                {
+                    return true;
                 }
             }
             false

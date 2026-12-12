@@ -197,7 +197,7 @@ pub fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
         .split(|c: char| c.is_whitespace() || c == ':' || c == ',')
         .map(|p| p.trim_start_matches("0x").trim_start_matches("0X"))
         .collect();
-    if cleaned.len() % 2 != 0 {
+    if !cleaned.len().is_multiple_of(2) {
         return Err("hex input must have an even number of digits".into());
     }
     (0..cleaned.len())

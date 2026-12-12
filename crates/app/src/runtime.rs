@@ -40,11 +40,6 @@ impl Rt {
         });
         Pending { slot, handle }
     }
-
-    /// Run a future to completion on the runtime (blocking the caller). Use for quick shutdown work only.
-    pub fn block_on<F: Future>(&self, fut: F) -> F::Output {
-        self.runtime.block_on(fut)
-    }
 }
 
 /// A value being computed on the runtime.

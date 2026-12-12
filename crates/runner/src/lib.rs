@@ -68,6 +68,7 @@ pub struct RunSummary {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum RunEvent {
     Started { requests: usize, iterations: u32, skipped: usize },
     Request(RunResult),

@@ -148,13 +148,7 @@ pub fn highlight(text: &str, lang: Lang, dark: bool, font: FontId, vars: Option<
         if let Some((range, name)) = var_ranges.iter().find(|(r, _)| r.start == i) {
             flush(&mut job, plain_start, i);
             let ok = vars.map(|v| v.is_defined(name)).unwrap_or(true);
-            let c = if vars.is_none() {
-                p.var_ok
-            } else if ok {
-                p.var_ok
-            } else {
-                p.var_bad
-            };
+            let c = if ok { p.var_ok } else { p.var_bad };
             push(&mut job, &text[range.clone()], c);
             i = range.end;
             plain_start = i;

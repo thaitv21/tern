@@ -183,10 +183,11 @@ fn body_editor(ui: &mut Ui, body: &mut Body, scopes: &VarScopes) {
                     ui.selectable_value(lang, l, l.label());
                 }
             });
-            if *lang == RawLang::Json && ui.small_button("Beautify").clicked() {
-                if let Some(p) = pretty_json(text) {
-                    *text = p;
-                }
+            if *lang == RawLang::Json
+                && ui.small_button("Beautify").clicked()
+                && let Some(p) = pretty_json(text)
+            {
+                *text = p;
             }
         }
     });
@@ -205,10 +206,10 @@ fn body_editor(ui: &mut Ui, body: &mut Body, scopes: &VarScopes) {
         Body::Binary { path } => {
             ui.horizontal(|ui| {
                 ui.add(TextEdit::singleline(path).hint_text("File path").desired_width(400.0));
-                if ui.button("Select file…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().pick_file() {
-                        *path = p.display().to_string();
-                    }
+                if ui.button("Select file…").clicked()
+                    && let Some(p) = rfd::FileDialog::new().pick_file()
+                {
+                    *path = p.display().to_string();
                 }
             });
         }
@@ -249,10 +250,10 @@ fn multipart_editor(ui: &mut Ui, parts: &mut Vec<FormPart>, scopes: &VarScopes) 
                             .unwrap_or_default()
                     };
                     ui.label(name).on_hover_text(&p.value);
-                    if ui.small_button("Select…").clicked() {
-                        if let Some(f) = rfd::FileDialog::new().pick_file() {
-                            p.value = f.display().to_string();
-                        }
+                    if ui.small_button("Select…").clicked()
+                        && let Some(f) = rfd::FileDialog::new().pick_file()
+                    {
+                        p.value = f.display().to_string();
                     }
                 });
             } else {
@@ -386,10 +387,10 @@ pub fn graphql_editor(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut
                 code_editor(&mut cols[0], "gql_query", &mut g.query, Lang::GraphQl, Some(ctx.scopes), 16);
                 cols[1].horizontal(|ui| {
                     ui.strong("Variables");
-                    if ui.small_button("Beautify").clicked() {
-                        if let Some(p) = pretty_json(&g.variables) {
-                            g.variables = p;
-                        }
+                    if ui.small_button("Beautify").clicked()
+                        && let Some(p) = pretty_json(&g.variables)
+                    {
+                        g.variables = p;
                     }
                 });
                 code_editor(&mut cols[1], "gql_vars", &mut g.variables, Lang::Json, Some(ctx.scopes), 16);

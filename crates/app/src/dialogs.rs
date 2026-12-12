@@ -220,10 +220,10 @@ fn confirm_close(ctx: &egui::Context, state: &mut AppState, tab: Uuid, name: &st
         ui.horizontal(|ui| {
             if ui.button("Save").clicked() {
                 keep = false;
-                if let Some(i) = state.tab_index(tab) {
-                    if state.save_tab(i) {
-                        state.close_tab_now(i);
-                    }
+                if let Some(i) = state.tab_index(tab)
+                    && state.save_tab(i)
+                {
+                    state.close_tab_now(i);
                 }
             }
             if ui.button("Don't save").clicked() {
@@ -306,23 +306,22 @@ fn import_dialog(ctx: &egui::Context, state: &mut AppState, paste: &mut String, 
     window("Import", 560.0).open(&mut open).show(ctx, |ui| {
         ui.label("Import Postman collections (v2.1), Postman environments, or cURL commands.");
         ui.add_space(6.0);
-        if ui.button("📂 Choose files…").clicked() {
-            if let Some(files) =
+        if ui.button("📂 Choose files…").clicked()
+            && let Some(files) =
                 rfd::FileDialog::new().add_filter("JSON", &["json"]).add_filter("All", &["*"]).pick_files()
-            {
-                let mut ok = 0;
-                for f in files {
-                    match std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| import_text(state, &t)) {
-                        Ok(msg) => {
-                            ok += 1;
-                            state.toasts.info(msg);
-                        }
-                        Err(e) => state.toasts.error(format!("{}: {e}", f.display())),
+        {
+            let mut ok = 0;
+            for f in files {
+                match std::fs::read_to_string(&f).map_err(|e| e.to_string()).and_then(|t| import_text(state, &t)) {
+                    Ok(msg) => {
+                        ok += 1;
+                        state.toasts.info(msg);
                     }
+                    Err(e) => state.toasts.error(format!("{}: {e}", f.display())),
                 }
-                if ok > 0 {
-                    close = true;
-                }
+            }
+            if ok > 0 {
+                close = true;
             }
         }
         ui.add_space(8.0);
@@ -446,23 +445,23 @@ fn save_as_dialog(
             ui.label("New collection");
             ui.horizontal(|ui| {
                 ui.add(TextEdit::singleline(new_collection).hint_text("Name").desired_width(180.0));
-                if ui.add_enabled(!new_collection.trim().is_empty(), egui::Button::new("Create")).clicked() {
-                    if let Some(id) = state.new_collection(new_collection.trim()) {
-                        *collection = Some(id);
-                        *folder = None;
-                        new_collection.clear();
-                    }
+                if ui.add_enabled(!new_collection.trim().is_empty(), egui::Button::new("Create")).clicked()
+                    && let Some(id) = state.new_collection(new_collection.trim())
+                {
+                    *collection = Some(id);
+                    *folder = None;
+                    new_collection.clear();
                 }
             });
             ui.end_row();
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(collection.is_some() && !name.trim().is_empty(), egui::Button::new("Save")).clicked() {
-                if let Some(c) = *collection {
-                    state.save_tab_as(tab, name.trim().to_string(), c, *folder);
-                    close = true;
-                }
+            if ui.add_enabled(collection.is_some() && !name.trim().is_empty(), egui::Button::new("Save")).clicked()
+                && let Some(c) = *collection
+            {
+                state.save_tab_as(tab, name.trim().to_string(), c, *folder);
+                close = true;
             }
             if ui.button("Cancel").clicked() {
                 close = true;
@@ -694,10 +693,10 @@ fn settings_dialog(ctx: &egui::Context, state: &mut AppState, s: &mut Settings, 
             ui.label("Workspace folder");
             ui.horizontal(|ui| {
                 ui.add(TextEdit::singleline(workspace).desired_width(220.0));
-                if ui.button("…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                        *workspace = p.display().to_string();
-                    }
+                if ui.button("…").clicked()
+                    && let Some(p) = rfd::FileDialog::new().pick_folder()
+                {
+                    *workspace = p.display().to_string();
                 }
             });
             ui.end_row();

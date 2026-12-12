@@ -166,10 +166,10 @@ pub async fn execute(input: PipelineInput) -> PipelineOutput {
     if sreq.headers != original.headers {
         resolved.headers = sreq.headers.iter().map(|(k, v)| (scopes.substitute(k), scopes.substitute(v))).collect();
     }
-    if sreq.body != original.body {
-        if let Some(b) = &sreq.body {
-            resolved.body = ResolvedBody::Bytes(scopes.substitute(b).into_bytes());
-        }
+    if sreq.body != original.body
+        && let Some(b) = &sreq.body
+    {
+        resolved.body = ResolvedBody::Bytes(scopes.substitute(b).into_bytes());
     }
 
     let result = http_execute(&client, &resolved).await;

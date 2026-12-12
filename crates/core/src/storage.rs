@@ -278,10 +278,10 @@ impl Workspace {
                 Err(e) => warnings.push(format!("Skipped environment {file}: {e}")),
             }
         }
-        if let Some(active) = ws.active_environment {
-            if !ws.environments.iter().any(|e| e.id == active) {
-                ws.active_environment = None;
-            }
+        if let Some(active) = ws.active_environment
+            && !ws.environments.iter().any(|e| e.id == active)
+        {
+            ws.active_environment = None;
         }
 
         if root.join("globals.json").exists() {
@@ -356,10 +356,11 @@ impl Workspace {
             Some(cur) if crate::slug::matches_base(cur, &base) => cur.clone(),
             _ => unique(&base, |n| taken.contains(n) || (coll_root.join(n).exists() && current.as_deref() != Some(n))),
         };
-        if let Some(cur) = &current {
-            if *cur != dir_name && coll_root.join(cur).exists() {
-                fs::rename(coll_root.join(cur), coll_root.join(&dir_name))?;
-            }
+        if let Some(cur) = &current
+            && *cur != dir_name
+            && coll_root.join(cur).exists()
+        {
+            fs::rename(coll_root.join(cur), coll_root.join(&dir_name))?;
         }
         let dir = coll_root.join(&dir_name);
         let order = save_items(&dir, &c.items)?;
@@ -399,10 +400,10 @@ impl Workspace {
             Some(cur) if crate::slug::matches_base(cur.trim_end_matches(ENV_EXT), &base) => cur.clone(),
             _ => format!("{}{ENV_EXT}", unique(&base, |n| taken.contains(&format!("{n}{ENV_EXT}")))),
         };
-        if let Some(cur) = &current {
-            if *cur != file {
-                let _ = fs::remove_file(env_root.join(cur));
-            }
+        if let Some(cur) = &current
+            && *cur != file
+        {
+            let _ = fs::remove_file(env_root.join(cur));
         }
         // Secret values go to .local/secrets.json, not the shareable file.
         let mut public = env.clone();

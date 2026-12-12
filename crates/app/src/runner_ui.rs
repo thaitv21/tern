@@ -82,10 +82,10 @@ impl RunnerWindow {
                 RunEvent::Finished { summary, scopes, cancelled } => {
                     self.summary = Some((summary, cancelled));
                     self.handle = None;
-                    if self.keep_values {
-                        if let Some((before, env)) = self.base.take() {
-                            persist = Some((before, scopes, env, self.collection));
-                        }
+                    if self.keep_values
+                        && let Some((before, env)) = self.base.take()
+                    {
+                        persist = Some((before, scopes, env, self.collection));
                     }
                 }
             }
@@ -188,17 +188,17 @@ pub fn show(state: &mut AppState) {
                     ui.end_row();
                     ui.label("Data file");
                     ui.horizontal(|ui| {
-                        if ui.button("Select CSV/JSON…").clicked() {
-                            if let Some(p) = rfd::FileDialog::new().add_filter("Data", &["csv", "json"]).pick_file() {
-                                match data::load(&p) {
-                                    Ok(rows) => {
-                                        w.data = rows;
-                                        w.data_error = None;
-                                        w.data_path = Some(p);
-                                        w.iterations = 0;
-                                    }
-                                    Err(e) => w.data_error = Some(e),
+                        if ui.button("Select CSV/JSON…").clicked()
+                            && let Some(p) = rfd::FileDialog::new().add_filter("Data", &["csv", "json"]).pick_file()
+                        {
+                            match data::load(&p) {
+                                Ok(rows) => {
+                                    w.data = rows;
+                                    w.data_error = None;
+                                    w.data_path = Some(p);
+                                    w.iterations = 0;
                                 }
+                                Err(e) => w.data_error = Some(e),
                             }
                         }
                         if let Some(p) = &w.data_path {
@@ -231,10 +231,10 @@ pub fn show(state: &mut AppState) {
                 if running {
                     ui.spinner();
                     ui.label(format!("Running… {} done", w.results.len()));
-                    if ui.button("Stop").clicked() {
-                        if let Some(h) = &w.handle {
-                            h.cancel();
-                        }
+                    if ui.button("Stop").clicked()
+                        && let Some(h) = &w.handle
+                    {
+                        h.cancel();
                     }
                 } else {
                     let b = egui::Button::new(RichText::new("▶ Run").strong().color(Color32::WHITE))
@@ -340,10 +340,8 @@ pub fn show(state: &mut AppState) {
     }
     w.open = open;
     if open || w.is_running() {
-        if !open {
-            if let Some(h) = &w.handle {
-                h.cancel();
-            }
+        if !open && let Some(h) = &w.handle {
+            h.cancel();
         }
         state.runner = Some(w);
     }

@@ -77,15 +77,16 @@ pub fn find_vars(s: &str) -> Vec<(Range<usize>, String)> {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i + 1 < bytes.len() {
-        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            if let Some(end) = s[i + 2..].find("}}") {
-                let inner = &s[i + 2..i + 2 + end];
-                if !inner.contains('{') && !inner.contains('\n') {
-                    let range = i..i + 2 + end + 2;
-                    out.push((range.clone(), inner.trim().to_string()));
-                    i = range.end;
-                    continue;
-                }
+        if bytes[i] == b'{'
+            && bytes[i + 1] == b'{'
+            && let Some(end) = s[i + 2..].find("}}")
+        {
+            let inner = &s[i + 2..i + 2 + end];
+            if !inner.contains('{') && !inner.contains('\n') {
+                let range = i..i + 2 + end + 2;
+                out.push((range.clone(), inner.trim().to_string()));
+                i = range.end;
+                continue;
             }
         }
         i += 1;
