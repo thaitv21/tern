@@ -21,6 +21,28 @@ pub enum SidebarSection {
     Environments,
 }
 
+/// Severity/kind of a console entry (drives its color).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleKind {
+    /// A finished request with a successful (< 400) status.
+    Request,
+    Log,
+    Info,
+    Warn,
+    Error,
+}
+
+/// One line of the app console (request log + script `console.*` output).
+#[derive(Debug, Clone)]
+pub struct ConsoleEntry {
+    pub time: chrono::DateTime<chrono::Local>,
+    pub kind: ConsoleKind,
+    pub text: String,
+}
+
+/// Maximum number of console entries kept in memory.
+pub const CONSOLE_CAP: usize = 2000;
+
 #[derive(Default)]
 pub struct SidebarState {
     pub section: SidebarSection,
@@ -45,6 +67,13 @@ pub struct AppState {
     pub sidebar: SidebarState,
     pub show_var_peek: bool,
     pub runner: Option<crate::runner_ui::RunnerWindow>,
+    /// The sidebar panel is hidden (toggled from the icon rail).
+    pub sidebar_collapsed: bool,
+    /// The console panel is visible.
+    pub show_console: bool,
+    /// App console: request log and script output, capped at [`CONSOLE_CAP`].
+    pub console: Vec<ConsoleEntry>,
+    pub console_filter: String,
 }
 
 impl AppState {
@@ -85,6 +114,10 @@ impl AppState {
             sidebar: SidebarState::default(),
             show_var_peek: false,
             runner: None,
+            sidebar_collapsed: false,
+            show_console: false,
+            console: vec![],
+            console_filter: String::new(),
         };
         if let Some(p) = persisted {
             for t in p.tabs {
@@ -176,6 +209,54 @@ impl AppState {
                 .map(|t| PersistedTab { source: t.source, draft: t.draft.clone(), saved: t.saved.clone() })
                 .collect(),
             active: self.active,
+        }
+    }
+
+    /// Append a line to the console, dropping the oldest lines past [`CONSOLE_CAP`].
+    pub fn console_push(&mut self, kind: ConsoleKind, text: impl Into<String>) {
+        self.console.push(ConsoleEntry { time: chrono::Local::now(), kind, text: text.into() });
+        if self.console.len() > CONSOLE_CAP {
+            let extra = self.console.len() - CONSOLE_CAP;
+            self.console.drain(..extra);
+        }
+    }
+
+    /// Log a finished HTTP/GraphQL execution and its script output to the console.
+    fn log_execution(&mut self, idx: usize, out: &crate::exec::ExecOutput) {
+        let (method, url) = match (&out.resolved, self.tabs.get(idx)) {
+            (Some(r), _) => (r.method.to_uppercase(), r.url.clone()),
+            (None, Some(t)) => (t.draft.kind.badge(), t.draft.kind.target()),
+            (None, None) => (String::new(), String::new()),
+        };
+        match &out.result {
+            Ok(r) => {
+                let kind = match r.status {
+                    0..=399 => ConsoleKind::Request,
+                    400..=499 => ConsoleKind::Warn,
+                    _ => ConsoleKind::Error,
+                };
+                let status = format!("{} {}", r.status, r.status_text);
+                self.console_push(
+                    kind,
+                    format!("{method} {url} \u{2192} {} ({} ms)", status.trim(), r.elapsed.as_millis()),
+                );
+            }
+            Err(e) => self.console_push(ConsoleKind::Error, format!("{method} {url} \u{2192} Error: {e}")),
+        }
+        for line in &out.console {
+            use postman_script::ConsoleLevel;
+            let kind = match line.level {
+                ConsoleLevel::Log => ConsoleKind::Log,
+                ConsoleLevel::Info => ConsoleKind::Info,
+                ConsoleLevel::Warn => ConsoleKind::Warn,
+                ConsoleLevel::Error => ConsoleKind::Error,
+            };
+            self.console_push(kind, line.text.clone());
+        }
+        if !out.tests.is_empty() {
+            let passed = out.tests.iter().filter(|t| t.passed).count();
+            let kind = if passed == out.tests.len() { ConsoleKind::Info } else { ConsoleKind::Warn };
+            self.console_push(kind, format!("Tests: {passed}/{} passed", out.tests.len()));
         }
     }
 
@@ -553,6 +634,7 @@ impl AppState {
             }
         }
         for (i, out) in finished {
+            self.log_execution(i, &out);
             if self.settings.history_enabled {
                 let mut entry = HistoryEntry::new(self.tabs[i].draft.clone());
                 match &out.result {

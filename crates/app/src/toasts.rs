@@ -1,4 +1,4 @@
-//! Tiny toast notifications.
+//! Tiny toast notifications, styled with the Postman palette.
 
 use std::time::{Duration, Instant};
 
@@ -44,31 +44,41 @@ impl Toasts {
         if self.items.is_empty() {
             return;
         }
+        let p = crate::theme::pal_ctx(ctx);
         let mut dismiss = None;
         egui::Area::new(egui::Id::unique("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-12.0, -12.0))
+            // Keep clear of the 26px status bar.
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-14.0, -38.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 for (i, t) in self.items.iter().enumerate() {
                     let color = match t.level {
-                        Level::Info => egui::Color32::from_rgb(70, 140, 220),
-                        Level::Warn => egui::Color32::from_rgb(220, 160, 40),
-                        Level::Error => egui::Color32::from_rgb(220, 70, 70),
+                        Level::Info => p.info,
+                        Level::Warn => p.warning,
+                        Level::Error => p.danger,
                     };
                     let resp = egui::Frame::popup(ui.style())
-                        .stroke(egui::Stroke::new(1.0, color))
+                        .stroke(egui::Stroke::new(1.0, p.border_strong))
+                        .corner_radius(6)
+                        .inner_margin(egui::Margin { left: 14, right: 10, top: 8, bottom: 8 })
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.colored_label(color, "●");
-                                ui.add(egui::Label::new(&t.text).wrap());
+                                ui.add(egui::Label::new(egui::RichText::new(&t.text).color(p.text)).wrap());
+                                ui.label(egui::RichText::new("×").color(p.text_faint));
                             });
                         })
                         .response;
-                    if resp.interact(egui::Sense::click()).clicked() {
+                    // Colored severity bar on the left edge.
+                    let bar = egui::Rect::from_min_max(
+                        resp.rect.left_top() + egui::vec2(1.0, 6.0),
+                        egui::pos2(resp.rect.left() + 4.0, resp.rect.bottom() - 6.0),
+                    );
+                    ui.painter().rect_filled(bar, 2.0, color);
+                    if resp.interact(egui::Sense::click()).on_hover_text("Dismiss").clicked() {
                         dismiss = Some(i);
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                 }
             });
         if let Some(i) = dismiss {
