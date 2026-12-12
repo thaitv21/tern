@@ -22,6 +22,8 @@ pub struct RunConfig {
     pub collection: Collection,
     /// Run only requests inside this folder.
     pub folder: Option<Uuid>,
+    /// When set, run only these request ids (still in collection order).
+    pub only: Option<Vec<Uuid>>,
     /// Global, collection and environment variables to start with.
     pub scopes: VarScopes,
     pub environment_name: String,
@@ -121,7 +123,10 @@ pub fn start(rt: &tokio::runtime::Handle, cfg: RunConfig, waker: Waker) -> RunHa
 
 async fn run(cfg: RunConfig, cancel: Arc<AtomicBool>, send: impl Fn(RunEvent)) {
     let started = Instant::now();
-    let all = cfg.collection.requests_under(cfg.folder);
+    let mut all = cfg.collection.requests_under(cfg.folder);
+    if let Some(only) = &cfg.only {
+        all.retain(|(r, _)| only.contains(&r.id));
+    }
     let requests: Vec<_> = all
         .iter()
         .filter(|(r, _)| matches!(r.kind.protocol(), Protocol::Http | Protocol::GraphQl))
