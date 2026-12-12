@@ -168,11 +168,14 @@ async fn with_timeout<T>(fut: impl Future<Output = Result<T, ProtocolError>>, pe
 
 async fn tcp(host: &str, port: u16, what: &str) -> Result<TcpStream, ProtocolError> {
     let stream = TcpStream::connect((host, port)).await.map_err(|e| {
-        let message = format!("cannot connect to {what} {}: {}", host_port(host, port), chain(&e));
+        let detail = chain(&e);
+        // Classify on the OS error only: a host name like `tls.example.com` must not turn a
+        // refused connection into a TLS error.
         let kind = match e.kind() {
             std::io::ErrorKind::TimedOut => ErrorKind::Timeout,
-            _ => classify(&message, ErrorKind::Connect),
+            _ => classify(&detail, ErrorKind::Connect),
         };
+        let message = format!("cannot connect to {what} {}: {detail}", host_port(host, port));
         ProtocolError::new(kind, message)
     })?;
     let _ = stream.set_nodelay(true);
