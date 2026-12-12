@@ -97,7 +97,10 @@ impl ProxySettings {
                 return true;
             }
             let suffix = rule.trim_start_matches('*');
-            if suffix.starts_with('.') { host.ends_with(suffix) || host == suffix[1..] } else { host == rule }
+            match suffix.strip_prefix('.') {
+                Some(bare) => host.ends_with(suffix) || host == bare,
+                None => host == rule,
+            }
         })
     }
 

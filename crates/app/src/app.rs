@@ -125,6 +125,17 @@ impl eframe::App for PostmanApp {
             }
         });
 
+        // Requests raised by editors through tab flags (Cookies link, "Save as…").
+        if state.dialog.is_none()
+            && let Some(t) = state.tabs.get_mut(state.active)
+        {
+            if std::mem::take(&mut t.ui.open_cookies) {
+                state.dialog = Some(Dialog::Cookies { filter: String::new() });
+            } else if std::mem::take(&mut t.ui.open_save_as) {
+                let (id, name) = (t.id, t.draft.name.clone());
+                state.dialog = Some(Dialog::save_as(id, &name));
+            }
+        }
         dialogs::show(state);
         crate::runner_ui::show(state);
         let ctx = state.ctx.clone();

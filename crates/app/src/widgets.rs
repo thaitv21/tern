@@ -24,29 +24,10 @@ fn is_dark() -> bool {
     DARK.load(Ordering::Relaxed)
 }
 
-/// Postman method color for the current theme (see [`theme::method_color`]).
-pub fn method_color(method: &str) -> Color32 {
-    theme::method_color(method, is_dark())
-}
-
 /// Badge color for any request kind, for the current theme (see [`theme::kind_color`]).
 #[allow(dead_code)]
 pub fn kind_color(kind: &RequestKind) -> Color32 {
     theme::kind_color(kind, is_dark())
-}
-
-/// HTTP status color for the current theme (see [`theme::status_color`]).
-pub fn status_color(status: u16) -> Color32 {
-    theme::status_color(status, is_dark())
-}
-
-/// Fixed-width colored badge (method or protocol).
-pub fn badge(ui: &mut Ui, kind: &RequestKind) {
-    note_theme(ui);
-    let text = kind.badge();
-    let short: String = if text.len() > 6 { text[..6].to_string() } else { text };
-    let color = theme::kind_color(kind, ui.visuals().dark_mode);
-    ui.add_sized([44.0, 14.0], egui::Label::new(RichText::new(short).size(10.5).strong().color(color)));
 }
 
 pub fn mono(ui: &Ui) -> FontId {
@@ -683,31 +664,6 @@ pub fn auth_editor(
 // ---------------------------------------------------------------------------------------------
 // Misc
 
-/// Split "Headers (9)" into ("Headers", Some(9)).
-fn split_count(label: &str) -> (&str, Option<usize>) {
-    if let Some(rest) = label.strip_suffix(')')
-        && let Some(i) = rest.rfind(" (")
-        && let Ok(n) = rest[i + 2..].parse::<usize>()
-    {
-        return (&rest[..i], Some(n));
-    }
-    (label, None)
-}
-
-/// Postman-style tab strip (plain labels, orange underline on the active one). Labels built with
-/// [`count_label`] show their count in green. Returns true if the selection changed.
-pub fn pane_tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, String)]) -> bool {
-    note_theme(ui);
-    let parsed: Vec<(T, &str, Option<usize>)> = items
-        .iter()
-        .map(|(v, l)| {
-            let (name, n) = split_count(l);
-            (*v, name, n)
-        })
-        .collect();
-    theme::underline_tabs(ui, current, &parsed)
-}
-
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
@@ -721,10 +677,6 @@ pub fn human_size(bytes: u64) -> String {
 pub fn human_duration(d: std::time::Duration) -> String {
     let ms = d.as_secs_f64() * 1000.0;
     if ms < 1000.0 { format!("{ms:.0} ms") } else { format!("{:.2} s", ms / 1000.0) }
-}
-
-pub fn count_label(name: &str, n: usize) -> String {
-    if n == 0 { name.to_string() } else { format!("{name} ({n})") }
 }
 
 /// Frameless link-styled button (info color, text color on hover).
