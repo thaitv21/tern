@@ -31,7 +31,7 @@ const TAB_MIN_W: f32 = 110.0;
 const SEARCH_LIMIT: usize = 50;
 
 pub struct PostmanApp {
-    state: AppState,
+    pub(crate) state: AppState,
     shell: Shell,
 }
 
@@ -415,6 +415,7 @@ fn search_box(ui: &mut Ui, state: &mut AppState, search: &mut Search, width: f32
 
     let hint = format!("🔍  Search requests  ({})", shortcut_hint("K"));
     let edit = egui::TextEdit::singleline(&mut search.query)
+        .align(egui::Align2::LEFT_CENTER)
         .id(id)
         .hint_text(RichText::new(hint).color(p.text_faint))
         .margin(Margin::symmetric(8, 4))
@@ -526,7 +527,7 @@ fn search_box(ui: &mut Ui, state: &mut AppState, search: &mut Search, width: f32
 fn rail(ui: &mut Ui, state: &mut AppState) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let sections = [
-        (SidebarSection::Collections, "🗂", "Collections"),
+        (SidebarSection::Collections, "📚", "Collections"),
         (SidebarSection::Environments, "🌐", "Environments"),
         (SidebarSection::History, "🕘", "History"),
     ];
@@ -615,7 +616,9 @@ fn console_panel(ui: &mut Ui, state: &mut AppState) {
             }
             ui.add_sized(
                 [220.0, 24.0],
-                egui::TextEdit::singleline(&mut state.console_filter).hint_text("🔍 Filter messages"),
+                egui::TextEdit::singleline(&mut state.console_filter)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text("🔍 Filter messages"),
             );
         });
     });
@@ -921,8 +924,8 @@ fn env_selectors(ui: &mut Ui, state: &mut AppState) {
         let text = state
             .workspace
             .active_collection_env(cid)
-            .map(|e| RichText::new(e.name.clone()).color(p.text))
-            .unwrap_or_else(|| none_text("No collection environment"));
+            .map(|e| RichText::new(format!("📚 {}", e.name)).color(p.text))
+            .unwrap_or_else(|| none_text("📚 No collection env"));
         egui::ComboBox::from_id_salt("shell_coll_env_select")
             .selected_text(text)
             .width(160.0)

@@ -54,11 +54,11 @@ pub fn header_row(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec
         let name_w = (measured + 20.0).clamp(80.0, (ui.available_width() - 220.0).max(80.0));
         let name = ui.add(
             TextEdit::singleline(&mut tab.draft.name)
+                .align(egui::Align2::LEFT_CENTER)
                 .id_salt("request_name")
-                .frame(egui::Frame::NONE)
+                .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(4, 3)))
                 .font(name_font)
                 .text_color(p.text)
-                .margin(Margin::symmetric(4, 3))
                 .desired_width(name_w),
         );
         if name.hovered() && !name.has_focus() {
@@ -439,7 +439,10 @@ fn body_editor(ui: &mut Ui, body: &mut Body, scopes: &VarScopes) {
         Body::Binary { path } => {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 130.0).clamp(160.0, 520.0);
-                ui.add_sized([w, 30.0], TextEdit::singleline(path).hint_text("Select a file"));
+                ui.add_sized(
+                    [w, 30.0],
+                    TextEdit::singleline(path).align(egui::Align2::LEFT_CENTER).hint_text("Select a file"),
+                );
                 if ui.add(theme::secondary_button(ui, "Select file…").min_size(vec2(0.0, 30.0))).clicked()
                     && let Some(p) = rfd::FileDialog::new().pick_file()
                 {
@@ -790,7 +793,12 @@ fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &m
                 cols[1].add_space(6.0);
                 cols[1].horizontal(|ui| {
                     ui.label(RichText::new("Operation name").size(12.0).color(pal(ui).text_muted));
-                    ui.add_sized([180.0, 26.0], TextEdit::singleline(&mut g.operation_name).hint_text("optional"));
+                    ui.add_sized(
+                        [180.0, 26.0],
+                        TextEdit::singleline(&mut g.operation_name)
+                            .align(egui::Align2::LEFT_CENTER)
+                            .hint_text("optional"),
+                    );
                 });
             });
         }
@@ -832,7 +840,7 @@ fn schema_panel(ui: &mut Ui, schema: &GraphQlSchemaState, filter: &mut String, s
         GraphQlSchemaState::Loaded(s) => {
             ui.add_sized(
                 [ui.available_width(), 28.0],
-                TextEdit::singleline(filter).hint_text("🔍 Search types and fields"),
+                TextEdit::singleline(filter).align(egui::Align2::LEFT_CENTER).hint_text("🔍 Search types and fields"),
             );
             ui.add_space(4.0);
             let f = filter.to_lowercase();

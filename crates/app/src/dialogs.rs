@@ -396,7 +396,8 @@ pub(crate) fn cell_edit(ui: &mut Ui, text: &mut String, hint: &str, password: bo
     ui.add_sized(
         size,
         TextEdit::singleline(text)
-            .frame(egui::Frame::NONE)
+            .align(egui::Align2::LEFT_CENTER)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 0)))
             .hint_text(hint.to_string())
             .password(password)
             .desired_width(size.x),
@@ -815,7 +816,7 @@ fn save_as_dialog(
         }
         let w = ui.available_width();
         field(ui, "Request name", |ui| {
-            ui.add_sized([w, 26.0], TextEdit::singleline(name));
+            ui.add_sized([w, 26.0], TextEdit::singleline(name).align(egui::Align2::LEFT_CENTER));
         });
         field(ui, "Collection", |ui| {
             let current = collection
@@ -853,7 +854,10 @@ fn save_as_dialog(
         });
         field(ui, "Or create a new collection", |ui| {
             ui.horizontal(|ui| {
-                ui.add_sized([w - 90.0, 26.0], TextEdit::singleline(new_collection).hint_text("Collection name"));
+                ui.add_sized(
+                    [w - 90.0, 26.0],
+                    TextEdit::singleline(new_collection).align(egui::Align2::LEFT_CENTER).hint_text("Collection name"),
+                );
                 if ui.add_enabled(!new_collection.trim().is_empty(), theme::secondary_button(ui, "+ Create")).clicked()
                     && let Some(id) = state.new_collection(new_collection.trim())
                 {
@@ -882,7 +886,7 @@ fn save_as_dialog(
 
 // ------------------------------------------------------------------ environments
 
-/// Postman-like bordered variables table: ✓ enabled | Variable | Type | Value | ×.
+/// Postman-like bordered variables table: ✔ enabled | Variable | Type | Value | ×.
 /// A trailing empty row ("Add new variable") is kept at the end; blank rows are dropped on save.
 pub fn variables_table(ui: &mut Ui, id: &str, vars: &mut Vec<Variable>, show_secrets: bool) {
     let p = pal(ui);
@@ -968,7 +972,10 @@ fn env_dialog(
         }
         ui.horizontal(|ui| {
             if id.is_some() {
-                ui.add_sized([320.0, 26.0], TextEdit::singleline(name).hint_text("Environment name"));
+                ui.add_sized(
+                    [320.0, 26.0],
+                    TextEdit::singleline(name).align(egui::Align2::LEFT_CENTER).hint_text("Environment name"),
+                );
             } else {
                 ui.label(RichText::new("Globals").strong());
             }
@@ -980,7 +987,7 @@ fn env_dialog(
                         None => state.workspace.active_environment == id,
                     };
                     if active {
-                        ui.label(RichText::new("Active ✓").color(p.success));
+                        ui.label(RichText::new("Active ✔").color(p.success));
                     } else if ui.add(theme::secondary_button(ui, "Set active")).clicked() {
                         match collection {
                             Some(cid) => state.set_collection_env(cid, id),
@@ -1113,7 +1120,7 @@ fn container_dialog(
                 ContainerPane::Overview => {
                     let w = ui.available_width();
                     field(ui, "Name", |ui| {
-                        ui.add_sized([w, 26.0], TextEdit::singleline(f.name));
+                        ui.add_sized([w, 26.0], TextEdit::singleline(f.name).align(egui::Align2::LEFT_CENTER));
                     });
                     field(ui, "Description", |ui| {
                         ui.add(
@@ -1155,7 +1162,12 @@ fn container_dialog(
                     env_list(ui, &envs, active_env, pending_delete, &mut new_pending, &mut env_action);
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        ui.add_sized([260.0, 26.0], TextEdit::singleline(f.new_env).hint_text("New environment name"));
+                        ui.add_sized(
+                            [260.0, 26.0],
+                            TextEdit::singleline(f.new_env)
+                                .align(egui::Align2::LEFT_CENTER)
+                                .hint_text("New environment name"),
+                        );
                         if ui.add(theme::secondary_button(ui, "+ New environment")).clicked() {
                             let n = f.new_env.trim();
                             env_action =
@@ -1263,7 +1275,7 @@ fn env_list(
             ui.push_id(id, |ui| {
                 grid_row(ui, &widths, false, |ui, c, _| match c {
                     0 if is_active => {
-                        ui.label(RichText::new("✓").color(p.success)).on_hover_text("Active");
+                        ui.label(RichText::new("✔").color(p.success)).on_hover_text("Active");
                     }
                     1 => {
                         let t = RichText::new(name).color(p.text);
@@ -1481,7 +1493,12 @@ fn settings_proxy(ui: &mut Ui, s: &mut Settings) {
                     ui.end_row();
                     ui.label("Proxy server");
                     ui.horizontal(|ui| {
-                        ui.add_sized([260.0, 26.0], TextEdit::singleline(&mut proxy.host).hint_text("127.0.0.1"));
+                        ui.add_sized(
+                            [260.0, 26.0],
+                            TextEdit::singleline(&mut proxy.host)
+                                .align(egui::Align2::LEFT_CENTER)
+                                .hint_text("127.0.0.1"),
+                        );
                         ui.label(RichText::new(":").color(p.text_muted));
                         ui.add_sized([70.0, 26.0], egui::DragValue::new(&mut proxy.port).range(1..=65535));
                     });
@@ -1491,18 +1508,25 @@ fn settings_proxy(ui: &mut Ui, s: &mut Settings) {
                     ui.end_row();
                     ui.add_enabled_ui(proxy.auth, |ui| ui.label("Username"));
                     ui.add_enabled_ui(proxy.auth, |ui| {
-                        ui.add_sized([260.0, 26.0], TextEdit::singleline(&mut proxy.username));
+                        ui.add_sized(
+                            [260.0, 26.0],
+                            TextEdit::singleline(&mut proxy.username).align(egui::Align2::LEFT_CENTER),
+                        );
                     });
                     ui.end_row();
                     ui.add_enabled_ui(proxy.auth, |ui| ui.label("Password"));
                     ui.add_enabled_ui(proxy.auth, |ui| {
-                        ui.add_sized([260.0, 26.0], TextEdit::singleline(&mut proxy.password).password(true));
+                        ui.add_sized(
+                            [260.0, 26.0],
+                            TextEdit::singleline(&mut proxy.password).align(egui::Align2::LEFT_CENTER).password(true),
+                        );
                     });
                     ui.end_row();
                     ui.label("Bypass proxy for");
                     ui.add_sized(
                         [340.0, 26.0],
                         TextEdit::singleline(&mut proxy.bypass)
+                            .align(egui::Align2::LEFT_CENTER)
                             .hint_text("localhost, 127.0.0.1, .internal.example.com"),
                     );
                     ui.end_row();
@@ -1630,7 +1654,10 @@ fn settings_data(ui: &mut Ui, workspace: &mut String) {
     );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.add_sized([ui.available_width() - 110.0, 26.0], TextEdit::singleline(workspace));
+        ui.add_sized(
+            [ui.available_width() - 110.0, 26.0],
+            TextEdit::singleline(workspace).align(egui::Align2::LEFT_CENTER),
+        );
         if ui.add(theme::secondary_button(ui, "Choose…")).clicked()
             && let Some(path) = rfd::FileDialog::new().pick_folder()
         {
@@ -1720,7 +1747,10 @@ fn cookies_dialog(ctx: &egui::Context, state: &mut AppState, filter: &mut String
             keep = false;
         }
         ui.horizontal(|ui| {
-            ui.add_sized([260.0, 26.0], TextEdit::singleline(filter).hint_text("🔍 Filter domains"));
+            ui.add_sized(
+                [260.0, 26.0],
+                TextEdit::singleline(filter).align(egui::Align2::LEFT_CENTER).hint_text("🔍 Filter domains"),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add_enabled(!cookies.is_empty(), danger_text_button(ui, "Clear all")).clicked() {
                     clear_cookies(&state.cookies, None);
@@ -1895,7 +1925,7 @@ fn code_dialog(ctx: &egui::Context, request: &ResolvedHttpRequest, target: &mut 
                         let now = ui.input(|i| i.time);
                         let copied_at: Option<f64> = ui.data(|d| d.get_temp(copied_id));
                         let recent = copied_at.is_some_and(|t| now - t < 1.5);
-                        let label = if recent { "✓ Copied" } else { "📋 Copy" };
+                        let label = if recent { "✔ Copied" } else { "📋 Copy" };
                         if ui.add(theme::secondary_button(ui, label)).clicked() {
                             ui.ctx().copy_text(code.clone());
                             ui.data_mut(|d| d.insert_temp(copied_id, now));
@@ -1981,10 +2011,13 @@ fn rest_resource_dialog(
         }
         let w = ui.available_width();
         field(ui, "Resource", |ui| {
-            ui.add_sized([w, 26.0], TextEdit::singleline(resource).hint_text("users"));
+            ui.add_sized([w, 26.0], TextEdit::singleline(resource).align(egui::Align2::LEFT_CENTER).hint_text("users"));
         });
         field(ui, "Base URL", |ui| {
-            ui.add_sized([w, 26.0], TextEdit::singleline(base_url).hint_text("{{baseUrl}}"));
+            ui.add_sized(
+                [w, 26.0],
+                TextEdit::singleline(base_url).align(egui::Align2::LEFT_CENTER).hint_text("{{baseUrl}}"),
+            );
         });
         theme::section_label(ui, "Requests to be created");
         ui.add_space(2.0);

@@ -40,7 +40,7 @@ impl CompletionKind {
             CompletionKind::Property => "◆",
             CompletionKind::Keyword => "⌨",
             CompletionKind::Variable => "$",
-            CompletionKind::Snippet => "✎",
+            CompletionKind::Snippet => "✏",
         }
     }
 }

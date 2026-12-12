@@ -127,7 +127,14 @@ fn search_field(ui: &mut Ui, filter: &mut String, section: SidebarSection) {
         SidebarSection::History => "🔍  Search history",
     };
     let w = ui.available_width();
-    ui.add_sized([w, 26.0], egui::TextEdit::singleline(filter).hint_text(hint).margin(vec2(8.0, 4.0)).desired_width(w));
+    ui.add_sized(
+        [w, 26.0],
+        egui::TextEdit::singleline(filter)
+            .align(egui::Align2::LEFT_CENTER)
+            .hint_text(hint)
+            .margin(vec2(8.0, 4.0))
+            .desired_width(w),
+    );
 }
 
 /// Small neutral button (Import, Set active).
@@ -284,7 +291,8 @@ fn danger_item(ui: &mut Ui, text: &str) -> bool {
 fn rename_field(ui: &mut Ui, side: &mut SidebarState) -> Option<Option<String>> {
     let (_, buf) = side.renaming.as_mut()?;
     let w = (ui.available_width() - 4.0).max(40.0);
-    let resp = ui.add_sized([w, 22.0], egui::TextEdit::singleline(buf).margin(vec2(4.0, 2.0)));
+    let resp = ui
+        .add_sized([w, 22.0], egui::TextEdit::singleline(buf).align(egui::Align2::LEFT_CENTER).margin(vec2(4.0, 2.0)));
     if side.rename_focus {
         resp.request_focus();
         side.rename_focus = false;
@@ -423,7 +431,7 @@ fn collection_node(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, tree: 
         RowSpec { id: Id::unique(("sidebar-col", c.id)), indent: 0.0, selected: false },
         |ui, actions| {
             glyph(ui, if open { "▾" } else { "▸" }, p.text_muted, 10.0, 12.0);
-            glyph(ui, "🗂", p.text_muted, 16.0, 13.0);
+            glyph(ui, "📚", p.text_muted, 16.0, 13.0);
             if rename_in_place(ui, c.id, side, actions) {
                 return true;
             }
@@ -495,12 +503,12 @@ fn collection_menu(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, action
         ui.set_min_width(180.0);
         for e in &c.environments {
             let active = env_active == Some(e.id);
-            let label = if active { format!("✓  {}", e.name) } else { format!("     {}", e.name) };
+            let label = if active { format!("✔  {}", e.name) } else { format!("     {}", e.name) };
             if menu_item(ui, &label) {
                 actions.push(SideAction::SetCollectionEnv(c.id, Some(e.id)));
             }
         }
-        let none = if env_active.is_none() { "✓  No environment" } else { "     No environment" };
+        let none = if env_active.is_none() { "✔  No environment" } else { "     No environment" };
         if ui.button(RichText::new(none).color(p.text_muted)).clicked() {
             actions.push(SideAction::SetCollectionEnv(c.id, None));
             ui.close();
@@ -656,7 +664,7 @@ fn item_node(
 // Environments
 
 fn check_mark(ui: &mut Ui, p: &Palette, active: bool) {
-    glyph(ui, if active { "✓" } else { "" }, p.success, 14.0, 12.0);
+    glyph(ui, if active { "✔" } else { "" }, p.success, 14.0, 12.0);
 }
 
 fn environments(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
@@ -768,7 +776,7 @@ fn environments(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
                 actions,
                 RowSpec { id: Id::unique(("sidebar-env-col", cid)), indent: 0.0, selected: false },
                 |ui, _| {
-                    glyph(ui, "🗂", p.text_muted, 16.0, 13.0);
+                    glyph(ui, "📚", p.text_muted, 16.0, 13.0);
                     name_label(ui, RichText::new(&c.name).strong().color(p.text_muted));
                 },
                 Some(&mut |ui: &mut Ui, _hovered: bool, actions: &mut Actions| {

@@ -13,6 +13,8 @@ mod runner_ui;
 mod runtime;
 mod session_ui;
 mod sidebar;
+#[cfg(test)]
+mod snapshots;
 mod state;
 mod tab;
 mod theme;

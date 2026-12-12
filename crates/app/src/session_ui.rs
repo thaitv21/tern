@@ -587,8 +587,7 @@ fn editor_panes(
                                 ui.add(
                                     TextEdit::multiline(&mut s.auth_payload)
                                         .code_editor()
-                                        .frame(egui::Frame::NONE)
-                                        .margin(Margin::symmetric(8, 6))
+                                        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
                                         .desired_rows(3)
                                         .desired_width(320.0)
                                         .hint_text("{\"token\": \"{{token}}\"}"),
@@ -659,9 +658,9 @@ fn editor_panes(
                                 ui.add_sized(
                                     [280.0, 26.0],
                                     TextEdit::singleline(&mut m.password)
+                                        .align(egui::Align2::LEFT_CENTER)
                                         .password(true)
-                                        .frame(egui::Frame::NONE)
-                                        .margin(Margin::symmetric(8, 4)),
+                                        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 4))),
                                 );
                             });
                             ui.end_row();
@@ -850,9 +849,9 @@ fn listeners_table(ui: &mut Ui, listen: &mut Vec<String>) {
                     ui.add_sized(
                         [w, 24.0],
                         TextEdit::singleline(l)
+                            .align(egui::Align2::LEFT_CENTER)
                             .hint_text("event")
-                            .frame(egui::Frame::NONE)
-                            .margin(Margin::symmetric(2, 4)),
+                            .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(2, 4))),
                     );
                 }
                 _ => {
@@ -1209,9 +1208,9 @@ pub(crate) fn url_field(ui: &mut Ui, text: &mut String, scopes: &VarScopes, hint
     let resp = ui.add_sized(
         [width.max(40.0), 24.0],
         TextEdit::singleline(text)
+            .align(egui::Align2::LEFT_CENTER)
             .hint_text(hint.to_string())
-            .frame(egui::Frame::NONE)
-            .margin(Margin::symmetric(2, 4))
+            .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(2, 4)))
             .desired_width(width)
             .layouter(&mut layouter),
     );
@@ -1241,9 +1240,9 @@ fn boxed_text(ui: &mut Ui, text: &mut String, hint: &str, width: f32) {
         ui.add_sized(
             [width, 26.0],
             TextEdit::singleline(text)
+                .align(egui::Align2::LEFT_CENTER)
                 .hint_text(hint.to_string())
-                .frame(egui::Frame::NONE)
-                .margin(Margin::symmetric(8, 4)),
+                .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 4))),
         );
     });
 }
@@ -1342,7 +1341,10 @@ fn search_field(ui: &mut Ui, text: &mut String, width: f32) {
     theme::boxed(ui).show(ui, |ui| {
         ui.add_sized(
             [width, 24.0],
-            TextEdit::singleline(text).hint_text("🔍 Search").frame(egui::Frame::NONE).margin(Margin::symmetric(8, 4)),
+            TextEdit::singleline(text)
+                .align(egui::Align2::LEFT_CENTER)
+                .hint_text("🔍 Search")
+                .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 4))),
         );
     });
 }
@@ -1417,8 +1419,7 @@ pub(crate) fn composer(
                     TextEdit::multiline(text)
                         .id_salt(id)
                         .code_editor()
-                        .frame(egui::Frame::NONE)
-                        .margin(Margin::symmetric(10, 7))
+                        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(10, 7)))
                         .desired_rows(rows)
                         .desired_width(f32::INFINITY)
                         .lock_focus(true)

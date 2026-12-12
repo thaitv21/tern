@@ -682,7 +682,10 @@ fn find_bar(ui: &mut Ui, p: &Palette, vs: &mut ViewState, derived: &Derived) {
     ui.horizontal(|ui| {
         let r = ui.add_sized(
             [260.0, 24.0],
-            egui::TextEdit::singleline(&mut vs.find).hint_text("Find in response").desired_width(260.0),
+            egui::TextEdit::singleline(&mut vs.find)
+                .align(egui::Align2::LEFT_CENTER)
+                .hint_text("Find in response")
+                .desired_width(260.0),
         );
         if vs.focus_find {
             r.request_focus();

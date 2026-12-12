@@ -186,7 +186,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Settings file location. `POSTMAN_RUST_SETTINGS` overrides it (portable mode, tests).
     pub fn config_path() -> Option<PathBuf> {
+        if let Some(p) = std::env::var_os("POSTMAN_RUST_SETTINGS") {
+            return Some(PathBuf::from(p));
+        }
         directories::ProjectDirs::from("dev", "postman-rust", "PostmanRust")
             .map(|d| d.config_dir().join("settings.json"))
     }

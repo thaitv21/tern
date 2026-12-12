@@ -55,6 +55,7 @@ pub fn var_line(ui: &mut Ui, text: &mut String, scopes: &VarScopes, hint: &str, 
     let resp = ui.add_sized(
         [width.max(40.0), h],
         TextEdit::singleline(text)
+            .align(egui::Align2::LEFT_CENTER)
             .hint_text(RichText::new(hint).color(pal(ui).text_faint))
             .desired_width(width)
             .layouter(&mut layouter),
@@ -82,11 +83,11 @@ fn var_cell(
         ui.fonts_mut(|f| f.layout_job(job))
     };
     let edit = TextEdit::singleline(text)
+        .align(egui::Align2::LEFT_CENTER)
         .id(id)
         .hint_text(RichText::new(hint).color(p.text_faint).font(font.clone()))
         .font(font)
-        .frame(egui::Frame::NONE)
-        .margin(Margin::symmetric(8, 0))
+        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 0)))
         .desired_width(rect.width())
         .layouter(&mut layouter);
     let resp = ui.place(rect, edit);
@@ -205,8 +206,7 @@ pub fn code_editor(
                 let out = TextEdit::multiline(text)
                     .id_salt(id)
                     .code_editor()
-                    .frame(egui::Frame::NONE)
-                    .margin(Margin::symmetric(4, 6))
+                    .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(4, 6)))
                     .desired_rows(rows)
                     .desired_width(f32::INFINITY)
                     .lock_focus(true)
@@ -241,8 +241,7 @@ pub fn code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: 
                 .id_salt(id)
                 .code_editor()
                 .desired_width(f32::INFINITY)
-                .frame(egui::Frame::NONE)
-                .margin(Margin::symmetric(4, 6))
+                .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(4, 6)))
                 .layouter(&mut layouter)
                 .show(ui);
             paint_gutter(ui, &out.galley, out.galley_pos, gutter, out.text_clip_rect);
@@ -516,8 +515,7 @@ fn bulk_editor(ui: &mut Ui, id: &str, rows: &mut Vec<KeyValue>, in_box: bool) ->
         TextEdit::multiline(&mut text)
             .id(edit_id)
             .code_editor()
-            .frame(egui::Frame::NONE)
-            .margin(Margin::symmetric(10, 8))
+            .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(10, 8)))
             .hint_text(RichText::new("Rows are separated by new lines\nKeys and values are separated by :\nPrepend // to any row you want to add but keep disabled").color(p.text_faint))
             .desired_rows(6)
             .desired_width(f32::INFINITY),
