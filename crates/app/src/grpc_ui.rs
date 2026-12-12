@@ -191,6 +191,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
     let avail = ui.available_height();
     {
         let tab = &mut state.tabs[idx];
+        let tab_id = tab.id;
         let streaming = tab.session.as_ref().is_some_and(|s| s.is_connected());
         let busy = tab.grpc.call.is_some() || tab.grpc.loading.is_some();
         egui::Panel::top("grpc_editor")
@@ -198,147 +199,153 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
             .default_size(avail * 0.5)
             .size_range(170.0..=(avail - 80.0).max(171.0))
             .show(ui, |ui| {
-                header_row(ui, tab, &ectx, &mut actions, false);
-                ui.add_space(4.0);
-                let p = pal(ui);
-                let label_color = theme::kind_color(&tab.draft.kind, p.dark);
-                let crate::tab::Tab { draft, ui: tui, grpc, .. } = tab;
-                let RequestKind::Grpc(r) = &mut draft.kind else { return };
-                let method = selected_method(grpc, r);
+                // Scope widget ids by tab so editor state (undo history, scroll, combos) is per tab.
+                ui.push_id(tab_id, |ui| {
+                    header_row(ui, tab, &ectx, &mut actions, false);
+                    ui.add_space(4.0);
+                    let p = pal(ui);
+                    let label_color = theme::kind_color(&tab.draft.kind, p.dark);
+                    let crate::tab::Tab { draft, ui: tui, grpc, .. } = tab;
+                    let RequestKind::Grpc(r) = &mut draft.kind else { return };
+                    let method = selected_method(grpc, r);
 
-                // URL bar · method selector · Invoke
-                ui.horizontal(|ui| {
-                    let spacing = ui.spacing().item_spacing.x;
-                    let picker_w = (ui.available_width() * 0.3).clamp(180.0, 320.0);
-                    let bar_w = ui.available_width() - ACTION_W - picker_w - spacing * 2.0;
-                    url_bar(ui, bar_w, |ui| {
-                        ui.label(RichText::new("gRPC").size(11.5).strong().color(label_color));
-                        vsep(ui);
-                        let url = r.url.trim_start().to_ascii_lowercase();
-                        let tls = url.starts_with("https://") || url.starts_with("grpcs://");
-                        let w = ui.available_width() - if tls { 24.0 } else { 0.0 };
-                        url_field(ui, &mut r.url, &scopes, "localhost:50051 · http:// or https:// (TLS)", w);
-                        if tls {
-                            ui.label(RichText::new("🔒").size(12.0).color(p.text_muted)).on_hover_text("TLS (https)");
+                    // URL bar · method selector · Invoke
+                    ui.horizontal(|ui| {
+                        let spacing = ui.spacing().item_spacing.x;
+                        let picker_w = (ui.available_width() * 0.3).clamp(180.0, 320.0);
+                        let bar_w = (ui.available_width() - ACTION_W - picker_w - spacing * 2.0).max(120.0);
+                        url_bar(ui, bar_w, |ui| {
+                            ui.label(RichText::new("gRPC").size(11.5).strong().color(label_color));
+                            vsep(ui);
+                            let url = r.url.trim_start().to_ascii_lowercase();
+                            let tls = url.starts_with("https://") || url.starts_with("grpcs://");
+                            let w = ui.available_width() - if tls { 24.0 } else { 0.0 };
+                            url_field(ui, &mut r.url, &scopes, "localhost:50051 · http:// or https:// (TLS)", w);
+                            if tls {
+                                ui.label(RichText::new("🔒").size(12.0).color(p.text_muted))
+                                    .on_hover_text("TLS (https)");
+                            }
+                        });
+                        method_picker(ui, r, grpc, picker_w, &mut do_load);
+                        if streaming {
+                            let b = danger_button(ui, "Cancel");
+                            if ui.add_sized([ACTION_W, BAR_H], b).on_hover_text("Cancel the stream").clicked() {
+                                stream_cmd = Some(SessionCommand::Close);
+                            }
+                        } else if busy {
+                            let label = if grpc.loading.is_some() { "Loading…" } else { "Invoking…" };
+                            let b = theme::primary_button(ui, label);
+                            ui.add_enabled_ui(false, |ui| ui.add_sized([ACTION_W, BAR_H], b));
+                        } else {
+                            let label = match &method {
+                                Some(m) if m.client_streaming => "Start stream",
+                                _ => "Invoke",
+                            };
+                            let b = theme::primary_button(ui, label);
+                            if ui.add_sized([ACTION_W, BAR_H], b).clicked() {
+                                do_invoke = true;
+                            }
                         }
                     });
-                    method_picker(ui, r, grpc, picker_w, &mut do_load);
-                    if streaming {
-                        let b = danger_button(ui, "Cancel");
-                        if ui.add_sized([ACTION_W, BAR_H], b).on_hover_text("Cancel the stream").clicked() {
-                            stream_cmd = Some(SessionCommand::Close);
-                        }
-                    } else if busy {
-                        let label = if grpc.loading.is_some() { "Loading…" } else { "Invoking…" };
-                        let b = theme::primary_button(ui, label);
-                        ui.add_enabled_ui(false, |ui| ui.add_sized([ACTION_W, BAR_H], b));
-                    } else {
-                        let label = match &method {
-                            Some(m) if m.client_streaming => "Start stream",
-                            _ => "Invoke",
-                        };
-                        let b = theme::primary_button(ui, label);
-                        if ui.add_sized([ACTION_W, BAR_H], b).clicked() {
-                            do_invoke = true;
+                    if let Some(e) = &grpc.schema_error {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(e).size(12.0).color(p.danger));
+                    }
+                    ui.add_space(6.0);
+
+                    // Panes
+                    let metadata = r.metadata.iter().filter(|m| m.enabled && !m.key.is_empty()).count();
+                    let panes = [
+                        (RequestPane::Body, "Message", None),
+                        (RequestPane::Auth, "Authorization", None),
+                        (RequestPane::Headers, "Metadata", Some(metadata)),
+                        (RequestPane::Settings, "Service definition", None),
+                    ];
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    pane_strip(ui, &mut tui.pane, &panes);
+                    match tui.pane {
+                        RequestPane::Headers => scroll_pane(ui, "grpc_meta_pane", |ui| {
+                            kv_table(ui, "grpc_meta", &mut r.metadata, Some(&scopes), false);
+                        }),
+                        RequestPane::Auth => scroll_pane(ui, "grpc_auth_pane", |ui| {
+                            auth_editor(ui, &mut r.auth, true, &scopes, ectx.inherited_auth.as_ref());
+                        }),
+                        RequestPane::Settings => scroll_pane(ui, "grpc_def_pane", |ui| {
+                            service_definition(ui, r, grpc, &mut do_load);
+                        }),
+                        _ => {
+                            let h = ui.available_height();
+                            let client_stream = streaming && method.as_ref().is_some_and(|m| m.client_streaming);
+                            let can_example = grpc.schema.is_some() && method.is_some();
+                            let (mut example, mut beautify) = (false, false);
+                            composer(ui, "grpc_msg", &mut r.message, Lang::Json, Some(&scopes), "{ }", h, |ui| {
+                                example = link_button(ui, "Generate example", can_example).clicked();
+                                beautify = link_button(ui, "Beautify", true).clicked();
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.add_space(4.0);
+                                    if client_stream {
+                                        let end = theme::secondary_button(ui, "End stream").min_size(vec2(0.0, 26.0));
+                                        if ui.add(end).clicked() {
+                                            stream_cmd = Some(SessionCommand::End);
+                                        }
+                                        let send = theme::primary_button(ui, "Send").min_size(vec2(72.0, 26.0));
+                                        if ui.add(send).clicked() {
+                                            stream_cmd = Some(SessionCommand::Send(OutMessage::text(String::new())));
+                                        }
+                                    } else if let Some(m) = &method {
+                                        let io = format!("{} → {}", short(&m.input_type), short(&m.output_type));
+                                        ui.label(RichText::new(io).size(12.0).color(p.text_muted));
+                                    }
+                                });
+                            });
+                            // The message is substituted here (after the composer released the text).
+                            if let Some(SessionCommand::Send(m)) = &mut stream_cmd {
+                                *m = OutMessage::text(scopes.substitute(&r.message));
+                            }
+                            if example && let (Some(schema), Some(m)) = (&grpc.schema, &method) {
+                                r.message = schema.example_json(&m.input_type);
+                            }
+                            if beautify && let Some(pj) = pretty_json(&r.message) {
+                                r.message = pj;
+                            }
                         }
                     }
                 });
-                if let Some(e) = &grpc.schema_error {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(e).size(12.0).color(p.danger));
-                }
-                ui.add_space(6.0);
-
-                // Panes
-                let metadata = r.metadata.iter().filter(|m| m.enabled && !m.key.is_empty()).count();
-                let panes = [
-                    (RequestPane::Body, "Message", None),
-                    (RequestPane::Auth, "Authorization", None),
-                    (RequestPane::Headers, "Metadata", Some(metadata)),
-                    (RequestPane::Settings, "Service definition", None),
-                ];
-                ui.spacing_mut().item_spacing.y = 0.0;
-                pane_strip(ui, &mut tui.pane, &panes);
-                match tui.pane {
-                    RequestPane::Headers => scroll_pane(ui, "grpc_meta_pane", |ui| {
-                        kv_table(ui, "grpc_meta", &mut r.metadata, Some(&scopes), false);
-                    }),
-                    RequestPane::Auth => scroll_pane(ui, "grpc_auth_pane", |ui| {
-                        auth_editor(ui, &mut r.auth, true, &scopes, ectx.inherited_auth.as_ref());
-                    }),
-                    RequestPane::Settings => scroll_pane(ui, "grpc_def_pane", |ui| {
-                        service_definition(ui, r, grpc, &mut do_load);
-                    }),
-                    _ => {
-                        let h = ui.available_height();
-                        let client_stream = streaming && method.as_ref().is_some_and(|m| m.client_streaming);
-                        let can_example = grpc.schema.is_some() && method.is_some();
-                        let (mut example, mut beautify) = (false, false);
-                        composer(ui, "grpc_msg", &mut r.message, Lang::Json, Some(&scopes), "{ }", h, |ui| {
-                            example = link_button(ui, "Generate example", can_example).clicked();
-                            beautify = link_button(ui, "Beautify", true).clicked();
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.add_space(4.0);
-                                if client_stream {
-                                    let end = theme::secondary_button(ui, "End stream").min_size(vec2(0.0, 26.0));
-                                    if ui.add(end).clicked() {
-                                        stream_cmd = Some(SessionCommand::End);
-                                    }
-                                    let send = theme::primary_button(ui, "Send").min_size(vec2(72.0, 26.0));
-                                    if ui.add(send).clicked() {
-                                        stream_cmd = Some(SessionCommand::Send(OutMessage::text(String::new())));
-                                    }
-                                } else if let Some(m) = &method {
-                                    let io = format!("{} → {}", short(&m.input_type), short(&m.output_type));
-                                    ui.label(RichText::new(io).size(12.0).color(p.text_muted));
-                                }
-                            });
-                        });
-                        // The message is substituted here (after the composer released the text).
-                        if let Some(SessionCommand::Send(m)) = &mut stream_cmd {
-                            *m = OutMessage::text(scopes.substitute(&r.message));
-                        }
-                        if example && let (Some(schema), Some(m)) = (&grpc.schema, &method) {
-                            r.message = schema.example_json(&m.input_type);
-                        }
-                        if beautify && let Some(pj) = pretty_json(&r.message) {
-                            r.message = pj;
-                        }
-                    }
-                }
             });
         egui::CentralPanel::default().show(ui, |ui| {
-            if let Some(s) = &mut tab.session {
-                message_log(ui, s, &[]);
-                return;
-            }
-            let p = pal(ui);
-            let GrpcState { last, call, response_tab, .. } = &mut tab.grpc;
-            match last {
-                None if call.is_some() => {
-                    response_title_row(ui, |ui| {
-                        ui.spinner();
-                        ui.label(RichText::new("Calling…").size(12.0).color(p.text_muted));
-                    });
-                    theme::hline(ui);
+            ui.push_id(tab_id, |ui| {
+                if let Some(s) = &mut tab.session {
+                    message_log(ui, s, &[]);
+                    return;
                 }
-                None => {
-                    response_title_row(ui, |_| {});
-                    theme::hline(ui);
-                    empty_state(ui, "Select a method and click Invoke to see the response.");
+                let p = pal(ui);
+                let GrpcState { last, call, response_tab, .. } = &mut tab.grpc;
+                match last {
+                    None if call.is_some() => {
+                        response_title_row(ui, |ui| {
+                            ui.spinner();
+                            ui.label(RichText::new("Calling…").size(12.0).color(p.text_muted));
+                        });
+                        theme::hline(ui);
+                    }
+                    None => {
+                        response_title_row(ui, |_| {});
+                        theme::hline(ui);
+                        empty_state(ui, "Select a method and click Invoke to see the response.");
+                    }
+                    Some(Err(e)) => {
+                        response_title_row(ui, |ui| {
+                            dot_pill(ui, "Error", p.danger, true);
+                        });
+                        theme::hline(ui);
+                        ui.add_space(8.0);
+                        egui::ScrollArea::vertical().id_salt("grpc_err").auto_shrink([false, false]).show(ui, |ui| {
+                            ui.label(RichText::new(e.as_str()).color(p.danger));
+                        });
+                    }
+                    Some(Ok(resp)) => grpc_response(ui, resp, response_tab),
                 }
-                Some(Err(e)) => {
-                    response_title_row(ui, |ui| {
-                        dot_pill(ui, "Error", p.danger, true);
-                    });
-                    theme::hline(ui);
-                    ui.add_space(8.0);
-                    egui::ScrollArea::vertical().id_salt("grpc_err").auto_shrink([false, false]).show(ui, |ui| {
-                        ui.label(RichText::new(e.as_str()).color(p.danger));
-                    });
-                }
-                Some(Ok(resp)) => grpc_response(ui, resp, response_tab),
-            }
+            })
         });
     }
     if do_load {

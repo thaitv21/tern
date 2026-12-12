@@ -339,7 +339,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
     let avail = ui.available_height();
     {
         let tab = &mut state.tabs[idx];
-        let vid = view_id(tab.id);
+        let tab_id = tab.id;
+        let vid = view_id(tab_id);
         let mut view: ViewState = ui.data(|d| d.get_temp(vid)).unwrap_or_else(|| ViewState {
             // First frame for this tab: start from the session's binary flag (if any).
             ws_format: if tab.session.as_ref().is_some_and(|s| s.binary) { WsFormat::Binary } else { WsFormat::Text },
@@ -351,75 +352,87 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
             .default_size(avail * 0.48)
             .size_range(160.0..=(avail - 80.0).max(161.0))
             .show(ui, |ui| {
-                header_row(ui, tab, &ectx, &mut actions, false);
-                ui.add_space(4.0);
-                // URL bar + Connect / Disconnect
-                ui.horizontal(|ui| {
-                    let bar_w = ui.available_width() - ACTION_W - ui.spacing().item_spacing.x;
-                    url_bar(ui, bar_w, |ui| {
-                        theme::method_label(ui, &tab.draft.kind, 36.0);
-                        vsep(ui);
-                        ui.add_enabled_ui(!connected, |ui| match &mut tab.draft.kind {
-                            RequestKind::WebSocket(r) => {
-                                let w = ui.available_width();
-                                url_field(ui, &mut r.url, &scopes, "ws://localhost:8080 or wss://…", w);
-                            }
-                            RequestKind::Sse(r) => {
-                                let w = ui.available_width();
-                                url_field(ui, &mut r.url, &scopes, "https://host/events", w);
-                            }
-                            RequestKind::SocketIo(r) => {
-                                let w = ui.available_width();
-                                url_field(ui, &mut r.url, &scopes, "http://localhost:3000", w);
-                            }
-                            RequestKind::Mqtt(r) => {
-                                let w = ui.available_width();
-                                url_field(ui, &mut r.url, &scopes, "mqtt://host:1883 · mqtts:// · ws:// · wss://", w);
-                            }
-                            RequestKind::Tcp(r) | RequestKind::Udp(r) => {
-                                let w = ui.available_width() - 100.0;
-                                url_field(ui, &mut r.host, &scopes, "host", w);
-                                vsep(ui);
-                                ui.label(RichText::new("Port").size(12.0).color(pal(ui).text_muted));
-                                ui.add(egui::DragValue::new(&mut r.port).range(1..=65535).speed(1.0));
-                            }
-                            _ => {}
+                // Scope every widget id by the tab, so editor state (cursor, undo history, scroll offsets,
+                // combo boxes) is not shared between tabs of the same kind.
+                ui.push_id(tab_id, |ui| {
+                    header_row(ui, tab, &ectx, &mut actions, false);
+                    ui.add_space(4.0);
+                    // URL bar + Connect / Disconnect
+                    ui.horizontal(|ui| {
+                        let bar_w = (ui.available_width() - ACTION_W - ui.spacing().item_spacing.x).max(120.0);
+                        url_bar(ui, bar_w, |ui| {
+                            theme::method_label(ui, &tab.draft.kind, 36.0);
+                            vsep(ui);
+                            ui.add_enabled_ui(!connected, |ui| match &mut tab.draft.kind {
+                                RequestKind::WebSocket(r) => {
+                                    let w = ui.available_width();
+                                    url_field(ui, &mut r.url, &scopes, "ws://localhost:8080 or wss://…", w);
+                                }
+                                RequestKind::Sse(r) => {
+                                    let w = ui.available_width();
+                                    url_field(ui, &mut r.url, &scopes, "https://host/events", w);
+                                }
+                                RequestKind::SocketIo(r) => {
+                                    let w = ui.available_width();
+                                    url_field(ui, &mut r.url, &scopes, "http://localhost:3000", w);
+                                }
+                                RequestKind::Mqtt(r) => {
+                                    let w = ui.available_width();
+                                    url_field(
+                                        ui,
+                                        &mut r.url,
+                                        &scopes,
+                                        "mqtt://host:1883 · mqtts:// · ws:// · wss://",
+                                        w,
+                                    );
+                                }
+                                RequestKind::Tcp(r) | RequestKind::Udp(r) => {
+                                    let w = ui.available_width() - 100.0;
+                                    url_field(ui, &mut r.host, &scopes, "host", w);
+                                    vsep(ui);
+                                    ui.label(RichText::new("Port").size(12.0).color(pal(ui).text_muted));
+                                    ui.add(egui::DragValue::new(&mut r.port).range(1..=65535).speed(1.0));
+                                }
+                                _ => {}
+                            });
                         });
+                        if connected {
+                            let b = danger_button(ui, "Disconnect");
+                            if ui.add_sized([ACTION_W, BAR_H], b).clicked() {
+                                do_disconnect = true;
+                            }
+                        } else {
+                            let b = theme::primary_button(ui, "Connect");
+                            if ui.add_sized([ACTION_W, BAR_H], b).clicked() {
+                                do_connect = true;
+                            }
+                        }
                     });
-                    if connected {
-                        let b = danger_button(ui, "Disconnect");
-                        if ui.add_sized([ACTION_W, BAR_H], b).clicked() {
-                            do_disconnect = true;
-                        }
-                    } else {
-                        let b = theme::primary_button(ui, "Connect");
-                        if ui.add_sized([ACTION_W, BAR_H], b).clicked() {
-                            do_connect = true;
-                        }
-                    }
+                    ui.add_space(6.0);
+                    editor_panes(ui, tab, &scopes, &ectx, connected, &mut view, &mut pane_actions);
                 });
-                ui.add_space(6.0);
-                editor_panes(ui, tab, &scopes, &ectx, connected, &mut view, &mut pane_actions);
             });
         ui.data_mut(|d| d.insert_temp(vid, view));
         if let Some(s) = &mut tab.session {
             s.binary = view.ws_format == WsFormat::Binary;
         }
-        egui::CentralPanel::default().show(ui, |ui| match &mut tab.session {
-            None => {
-                response_title_row(ui, |ui| {
-                    connection_pill(ui, None);
-                });
-                theme::hline(ui);
-                empty_state(ui, "Connect to start sending and receiving messages.");
-            }
-            Some(s) => {
-                let listen = match &tab.draft.kind {
-                    RequestKind::SocketIo(r) => r.listen.clone(),
-                    _ => vec![],
-                };
-                message_log(ui, s, &listen)
-            }
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.push_id(tab_id, |ui| match &mut tab.session {
+                None => {
+                    response_title_row(ui, |ui| {
+                        connection_pill(ui, None);
+                    });
+                    theme::hline(ui);
+                    empty_state(ui, "Connect to start sending and receiving messages.");
+                }
+                Some(s) => {
+                    let listen = match &tab.draft.kind {
+                        RequestKind::SocketIo(r) => r.listen.clone(),
+                        _ => vec![],
+                    };
+                    message_log(ui, s, &listen)
+                }
+            })
         });
     }
     if do_connect {
@@ -710,7 +723,7 @@ fn ws_message_pane(
 ) {
     let h = ui.available_height();
     let full_w = ui.available_width();
-    let side_w = if view.show_saved && full_w > 420.0 { (full_w * 0.28).clamp(180.0, 260.0) } else { 0.0 };
+    let side_w = if view.show_saved { (full_w * 0.28).clamp(150.0, 260.0).min(full_w * 0.45) } else { 0.0 };
     let gap = if side_w > 0.0 { 8.0 } else { 0.0 };
     let lang = if view.ws_format == WsFormat::Json { Lang::Json } else { Lang::Plain };
     let hint_text = match view.ws_format {
@@ -734,7 +747,7 @@ fn ws_message_pane(
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(4.0);
                     out.send |= send_button(ui, connected, "Send");
-                    let label = if side_w > 0.0 { "Hide saved" } else { "Saved messages" };
+                    let label = if view.show_saved { "Hide saved" } else { "Saved messages" };
                     if link_button(ui, label, true).clicked() {
                         view.show_saved = !view.show_saved;
                     }
@@ -1000,11 +1013,14 @@ pub fn message_log(ui: &mut Ui, s: &mut SessionState, listen: &[String]) {
         }
     }
     let mono_font = mono(ui);
-    let line_h = ui.fonts_mut(|f| f.row_height(&mono_font));
+    let (line_h, glyph_w) = ui.fonts_mut(|f| (f.row_height(&mono_font), f.glyph_width(&mono_font, '0').max(1.0)));
+    // Columns available to the details code view (row indent, box, text margins), so that long
+    // lines which wrap are accounted for when sizing the expanded row.
+    let cols = ((ui.available_width() - 32.0 - 12.0 - 24.0) / glyph_w).floor().max(8.0) as usize;
     let detail_body_h = s
         .detail_cache
         .as_ref()
-        .map(|(_, _, t, _)| (t.lines().count().max(1) as f32 * line_h + 12.0).min(280.0))
+        .map(|(_, _, t, _)| (wrapped_rows(t, cols) as f32 * line_h + 12.0).min(280.0))
         .unwrap_or(0.0);
     let detail_h = if sel_pos.is_some() { detail_body_h + 44.0 } else { 0.0 };
 
@@ -1055,6 +1071,18 @@ pub fn message_log(ui: &mut Ui, s: &mut SessionState, listen: &[String]) {
     if collapse {
         *selected = None;
     }
+}
+
+/// Number of visual rows `text` takes when wrapped at `cols` characters (stops counting at 400).
+fn wrapped_rows(text: &str, cols: usize) -> usize {
+    let mut rows = 0;
+    for line in text.lines() {
+        rows += line.chars().count().div_ceil(cols).max(1);
+        if rows >= 400 {
+            break;
+        }
+    }
+    rows.max(1)
 }
 
 fn direction_icon(m: &Message, p: &Palette) -> (&'static str, Color32) {
@@ -1109,24 +1137,25 @@ fn message_details(ui: &mut Ui, m: &Message, text: &str, is_json: bool, body_h: 
     ui.painter().rect_filled(rect, 0.0, p.chrome);
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.border));
     ui.spacing_mut().item_spacing.y = 0.0;
-    ui.allocate_ui_with_layout(vec2(rect.width(), 30.0), Layout::left_to_right(Align::Center), |ui| {
-        ui.add_space(32.0);
+    // Actions first (right aligned) so long metadata can never push them out of the row.
+    ui.allocate_ui_with_layout(vec2(rect.width(), 30.0), Layout::right_to_left(Align::Center), |ui| {
+        ui.add_space(8.0);
         ui.spacing_mut().item_spacing.x = 12.0;
-        let meta_color = p.text_muted;
-        ui.label(RichText::new(human_size(m.payload.len() as u64)).size(11.5).color(meta_color));
-        let time: DateTime<Local> = m.at.into();
-        ui.label(RichText::new(time.format("%Y-%m-%d %H:%M:%S%.3f").to_string()).size(11.5).color(meta_color));
-        for (k, v) in m.meta.iter().filter(|(k, _)| k != "error") {
-            ui.label(RichText::new(format!("{k}: {v}")).size(11.5).color(meta_color));
+        if link_button(ui, "Collapse", true).clicked() {
+            collapse = true;
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_space(8.0);
-            if link_button(ui, "Collapse", true).clicked() {
-                collapse = true;
+        if link_button(ui, "Copy", true).clicked() {
+            ui.ctx().copy_text(text.to_string());
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.add_space(32.0);
+            let time: DateTime<Local> = m.at.into();
+            let mut info =
+                format!("{}    {}", human_size(m.payload.len() as u64), time.format("%Y-%m-%d %H:%M:%S%.3f"));
+            for (k, v) in m.meta.iter().filter(|(k, _)| k != "error") {
+                info.push_str(&format!("    {k}: {v}"));
             }
-            if link_button(ui, "Copy", true).clicked() {
-                ui.ctx().copy_text(text.to_string());
-            }
+            ui.add(egui::Label::new(RichText::new(info).size(11.5).color(p.text_muted)).truncate());
         });
     });
     ui.horizontal(|ui| {
