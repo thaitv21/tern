@@ -22,6 +22,10 @@ reqwest_cookie_store = { version = "0.10", features = ["serde"] }
 cookie_store = "0.22"
 mime_guess = "2"
 url = "2"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+rumqttc = { version = "0.25", features = ["websocket"] }
+rustls = "0.23"
+rustls-platform-verifier = "0.7"
 
 [dev-dependencies]
 wiremock = "0.6"
