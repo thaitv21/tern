@@ -142,7 +142,14 @@ pub fn apply_auth(auth: &Auth, url: &mut String, headers: &mut Vec<(String, Stri
 }
 
 pub fn resolve_http(req: &HttpRequest, auth: &Auth, vars: &VarScopes) -> ResolvedHttpRequest {
-    let mut url = ensure_scheme(&vars.substitute(&req.url), "http");
+    let path_vars: Vec<(String, String)> = req
+        .path_vars
+        .iter()
+        .filter(|p| !p.key.is_empty())
+        .map(|p| (p.key.clone(), vars.substitute(&p.value)))
+        .collect();
+    let url = crate::url_util::apply_path_vars(&vars.substitute(&req.url), &path_vars);
+    let mut url = ensure_scheme(&url, "http");
     let mut headers = kv_pairs(&req.headers, vars);
     apply_auth(auth, &mut url, &mut headers, vars);
     let has_ct = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
@@ -240,6 +247,16 @@ mod tests {
         assert_eq!(r.header("authorization"), Some("Basic dTpw"));
         assert_eq!(r.header("content-type"), Some("application/json"));
         assert_eq!(r.body_text().unwrap(), "{\"t\":\"abc\"}");
+    }
+
+    #[test]
+    fn path_vars_are_applied() {
+        let req = HttpRequest {
+            url: "{{host}}/users/:id".into(),
+            path_vars: vec![KeyValue::new("id", "{{token}}")],
+            ..Default::default()
+        };
+        assert_eq!(resolve_http(&req, &Auth::None, &vars()).url, "http://api.test/users/abc");
     }
 
     #[test]

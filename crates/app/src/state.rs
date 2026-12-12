@@ -471,6 +471,31 @@ impl AppState {
         }
     }
 
+    /// Select the active environment of a collection (None = use only the workspace environment).
+    pub fn set_collection_env(&mut self, collection: Uuid, env: Option<Uuid>) {
+        if let Err(e) = self.workspace.set_collection_env(collection, env) {
+            self.toasts.error(format!("Cannot save workspace: {e}"));
+        }
+    }
+
+    /// Create an environment inside a collection; returns its id.
+    pub fn add_collection_env(&mut self, collection: Uuid, name: &str) -> Option<Uuid> {
+        let env = Environment::new(name);
+        let id = env.id;
+        self.workspace.collection_mut(collection)?.environments.push(env);
+        self.save_collection(collection).then_some(id)
+    }
+
+    pub fn delete_collection_env(&mut self, collection: Uuid, env: Uuid) {
+        if let Some(c) = self.workspace.collection_mut(collection) {
+            c.environments.retain(|e| e.id != env);
+        }
+        if self.workspace.collection_env.get(&collection) == Some(&env) {
+            self.set_collection_env(collection, None);
+        }
+        self.save_collection(collection);
+    }
+
     pub fn scopes_for(&self, tab: &Tab) -> VarScopes {
         self.workspace.var_scopes(tab.source.map(|s| s.collection))
     }
@@ -575,7 +600,33 @@ impl AppState {
         collection: Option<Uuid>,
     ) {
         use postman_runner::pipeline::{apply_diff, diff};
-        let env_changes = diff(&before.environment, &after.environment);
+        let mut env_changes = diff(&before.environment, &after.environment);
+        // Keys owned by the collection's active environment (or new keys while one is active) go there.
+        if let Some(cid) = collection
+            && let Some(ce) = self.workspace.collection_env.get(&cid).copied()
+            && !env_changes.is_empty()
+        {
+            let global_keys: Vec<String> = env
+                .and_then(|id| self.workspace.environment(id))
+                .map(|e| e.variables.iter().map(|v| v.key.clone()).collect())
+                .unwrap_or_default();
+            let (mine, rest): (Vec<_>, Vec<_>) = env_changes.into_iter().partition(|(k, _)| {
+                self.workspace
+                    .collection(cid)
+                    .and_then(|c| c.environments.iter().find(|e| e.id == ce))
+                    .is_some_and(|e| e.variables.iter().any(|v| &v.key == k))
+                    || !global_keys.contains(k)
+            });
+            env_changes = rest;
+            if !mine.is_empty() {
+                if let Some(e) =
+                    self.workspace.collection_mut(cid).and_then(|c| c.environments.iter_mut().find(|e| e.id == ce))
+                {
+                    apply_diff(&mut e.variables, &mine);
+                }
+                self.save_collection(cid);
+            }
+        }
         if !env_changes.is_empty() {
             if let Some(id) = env {
                 if let Some(e) = self.workspace.environment_mut(id) {

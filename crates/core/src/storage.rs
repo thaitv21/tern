@@ -25,6 +25,38 @@ const COLLECTION_FILE: &str = "_collection.json";
 const FOLDER_FILE: &str = "_folder.json";
 const REQ_EXT: &str = ".req.json";
 const ENV_EXT: &str = ".env.json";
+/// Collection environments live in `<collection>/_environments/` (folder slugs never start with `_`).
+const COLLECTION_ENV_DIR: &str = "_environments";
+
+fn merge_secrets(env: &mut Environment, secrets: &Secrets) {
+    if let Some(s) = secrets.get(&env.id.to_string()) {
+        for v in env.variables.iter_mut().filter(|v| v.secret) {
+            if let Some(val) = s.get(&v.key) {
+                v.value = val.clone();
+            }
+        }
+    }
+}
+
+fn load_env_dir(dir: &Path, secrets: &Secrets, warnings: &mut Vec<String>) -> Vec<Environment> {
+    let Ok(rd) = fs::read_dir(dir) else { return vec![] };
+    let mut files: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(ENV_EXT)).collect();
+    files.sort();
+    let mut out: Vec<Environment> = vec![];
+    for f in files {
+        match read_json::<Environment>(&f) {
+            Ok(mut env) => {
+                if env.id.is_nil() || out.iter().any(|e| e.id == env.id) {
+                    env.id = Uuid::new_v4();
+                }
+                merge_secrets(&mut env, secrets);
+                out.push(env);
+            }
+            Err(e) => warnings.push(format!("Skipped environment {}: {e}", f.display())),
+        }
+    }
+    out
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -32,6 +64,8 @@ struct WorkspaceMeta {
     name: String,
     collections: Vec<String>,
     active_environment: Option<Uuid>,
+    /// Active collection-scoped environment per collection id.
+    collection_environments: BTreeMap<String, Uuid>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -50,6 +84,8 @@ pub struct Workspace {
     pub environments: Vec<Environment>,
     pub globals: Vec<Variable>,
     pub active_environment: Option<Uuid>,
+    /// Active collection environment per collection (machine-local choice).
+    pub collection_env: HashMap<Uuid, Uuid>,
     collection_dirs: HashMap<Uuid, String>,
     environment_files: HashMap<Uuid, String>,
 }
@@ -212,9 +248,16 @@ impl Workspace {
             environments: vec![],
             globals: vec![],
             active_environment: meta.active_environment,
+            collection_env: meta
+                .collection_environments
+                .iter()
+                .filter_map(|(k, v)| Uuid::parse_str(k).ok().map(|k| (k, *v)))
+                .collect(),
             collection_dirs: HashMap::new(),
             environment_files: HashMap::new(),
         };
+
+        let secrets: Secrets = read_json(&ws.secrets_path()).unwrap_or_default();
 
         // Collections: listed order first, then any other directories.
         let coll_root = root.join("collections");
@@ -241,6 +284,7 @@ impl Workspace {
                                 c.id = Uuid::new_v4();
                             }
                             c.items = load_items(&path, &order, &mut warnings);
+                            c.environments = load_env_dir(&path.join(COLLECTION_ENV_DIR), &secrets, &mut warnings);
                             ws.collection_dirs.insert(c.id, dir.clone());
                             ws.collections.push(c);
                         }
@@ -252,7 +296,6 @@ impl Workspace {
         }
 
         // Environments.
-        let secrets: Secrets = read_json(&ws.secrets_path()).unwrap_or_default();
         let mut env_files: Vec<_> = fs::read_dir(root.join("environments"))?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().to_string())
@@ -265,13 +308,7 @@ impl Workspace {
                     if env.id.is_nil() || ws.environment_files.contains_key(&env.id) {
                         env.id = Uuid::new_v4();
                     }
-                    if let Some(s) = secrets.get(&env.id.to_string()) {
-                        for v in env.variables.iter_mut().filter(|v| v.secret) {
-                            if let Some(val) = s.get(&v.key) {
-                                v.value = val.clone();
-                            }
-                        }
-                    }
+                    merge_secrets(&mut env, &secrets);
                     ws.environment_files.insert(env.id, file);
                     ws.environments.push(env);
                 }
@@ -283,6 +320,9 @@ impl Workspace {
         {
             ws.active_environment = None;
         }
+        let colls = ws.collections.clone();
+        ws.collection_env
+            .retain(|cid, eid| colls.iter().any(|c| c.id == *cid && c.environments.iter().any(|e| e.id == *eid)));
 
         if root.join("globals.json").exists() {
             match read_json::<GlobalsFile>(&root.join("globals.json")) {
@@ -306,7 +346,12 @@ impl Workspace {
         let collections = self.collections.iter().filter_map(|c| self.collection_dirs.get(&c.id).cloned()).collect();
         write_json(
             &self.root.join("workspace.json"),
-            &WorkspaceMeta { name: self.name.clone(), collections, active_environment: self.active_environment },
+            &WorkspaceMeta {
+                name: self.name.clone(),
+                collections,
+                active_environment: self.active_environment,
+                collection_environments: self.collection_env.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            },
         )
     }
 
@@ -365,6 +410,8 @@ impl Workspace {
         let dir = coll_root.join(&dir_name);
         let order = save_items(&dir, &c.items)?;
         write_json(&dir.join(COLLECTION_FILE), &container_json(c, order)?)?;
+        let envs = c.environments.clone();
+        self.save_env_dir(&dir.join(COLLECTION_ENV_DIR), &envs)?;
         self.collection_dirs.insert(id, dir_name);
         self.save_meta()
     }
@@ -405,20 +452,8 @@ impl Workspace {
         {
             let _ = fs::remove_file(env_root.join(cur));
         }
-        // Secret values go to .local/secrets.json, not the shareable file.
-        let mut public = env.clone();
-        let mut secret_values = BTreeMap::new();
-        for v in public.variables.iter_mut().filter(|v| v.secret) {
-            secret_values.insert(v.key.clone(), std::mem::take(&mut v.value));
-        }
+        let public = self.store_secrets(&[env])?.remove(0);
         write_json(&env_root.join(&file), &public)?;
-        let mut secrets: Secrets = read_json(&self.secrets_path()).unwrap_or_default();
-        if secret_values.is_empty() {
-            secrets.remove(&id.to_string());
-        } else {
-            secrets.insert(id.to_string(), secret_values);
-        }
-        write_json(&self.secrets_path(), &secrets)?;
         self.environment_files.insert(id, file);
         Ok(())
     }
@@ -438,6 +473,80 @@ impl Workspace {
         self.save_meta()
     }
 
+    /// Move secret values of `envs` into `.local/secrets.json`; returns the shareable copies.
+    fn store_secrets(&self, envs: &[Environment]) -> Result<Vec<Environment>> {
+        let mut secrets: Secrets = read_json(&self.secrets_path()).unwrap_or_default();
+        let mut out = Vec::with_capacity(envs.len());
+        for env in envs {
+            let mut public = env.clone();
+            let mut secret_values = BTreeMap::new();
+            for v in public.variables.iter_mut().filter(|v| v.secret) {
+                secret_values.insert(v.key.clone(), std::mem::take(&mut v.value));
+            }
+            if secret_values.is_empty() {
+                secrets.remove(&env.id.to_string());
+            } else {
+                secrets.insert(env.id.to_string(), secret_values);
+            }
+            out.push(public);
+        }
+        write_json(&self.secrets_path(), &secrets)?;
+        Ok(out)
+    }
+
+    /// Write collection environments as `<dir>/<slug>.env.json`, removing stale files.
+    fn save_env_dir(&self, dir: &Path, envs: &[Environment]) -> Result<()> {
+        if envs.is_empty() {
+            if dir.exists() {
+                fs::remove_dir_all(dir)?;
+            }
+            return Ok(());
+        }
+        fs::create_dir_all(dir)?;
+        let public = self.store_secrets(envs)?;
+        let mut used = HashSet::new();
+        for env in &public {
+            let stem = unique(&slugify(&env.name), |c| used.contains(&format!("{c}{ENV_EXT}")));
+            let file = format!("{stem}{ENV_EXT}");
+            write_json(&dir.join(&file), env)?;
+            used.insert(file);
+        }
+        for entry in fs::read_dir(dir)?.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(ENV_EXT) && !used.contains(&name) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
+    }
+
+    /// The active collection-scoped environment of a collection.
+    pub fn active_collection_env(&self, collection: Uuid) -> Option<&Environment> {
+        let env = *self.collection_env.get(&collection)?;
+        self.collection(collection)?.environments.iter().find(|e| e.id == env)
+    }
+
+    /// Select (or clear) the active environment of a collection and persist the choice.
+    pub fn set_collection_env(&mut self, collection: Uuid, env: Option<Uuid>) -> Result<()> {
+        match env {
+            Some(e) => {
+                self.collection_env.insert(collection, e);
+            }
+            None => {
+                self.collection_env.remove(&collection);
+            }
+        }
+        self.save_meta()
+    }
+
+    /// Find a collection environment by id: (collection id, environment).
+    pub fn collection_environment_mut(&mut self, env: Uuid) -> Option<(Uuid, &mut Environment)> {
+        self.collections.iter_mut().find_map(|c| {
+            let cid = c.id;
+            c.environments.iter_mut().find(|e| e.id == env).map(|e| (cid, e))
+        })
+    }
+
     pub fn save_globals(&self) -> Result<()> {
         write_json(&self.root.join("globals.json"), &GlobalsFile { variables: self.globals.clone() })
     }
@@ -450,7 +559,14 @@ impl Workspace {
                 .and_then(|id| self.collection(id))
                 .map(|c| vars_to_map(&c.variables))
                 .unwrap_or_default(),
-            environment: self.active_env().map(|e| vars_to_map(&e.variables)).unwrap_or_default(),
+            environment: {
+                // Workspace environment, overridden by the collection's own active environment.
+                let mut env = self.active_env().map(|e| vars_to_map(&e.variables)).unwrap_or_default();
+                if let Some(ce) = collection.and_then(|c| self.active_collection_env(c)) {
+                    env.extend(vars_to_map(&ce.variables));
+                }
+                env
+            },
             ..Default::default()
         }
     }
@@ -510,6 +626,39 @@ mod tests {
         assert!(!dir.path().join("collections/renamed/login.req.json").exists());
         let (ws2, _) = Workspace::open(dir.path()).unwrap();
         assert_eq!(ws2.collections[0].items[1].name(), "Sign in");
+    }
+
+    #[test]
+    fn collection_environments() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ws, _) = Workspace::open(dir.path()).unwrap();
+        let mut c = sample();
+        let mut dev = Environment::new("Dev");
+        dev.variables.push(Variable::new("host", "coll-dev"));
+        dev.variables.push(Variable { secret: true, ..Variable::new("key", "hidden") });
+        let dev_id = dev.id;
+        c.environments.push(dev);
+        let cid = ws.add_collection(c).unwrap();
+        let mut g = Environment::new("Global");
+        g.variables.push(Variable::new("host", "global"));
+        g.variables.push(Variable::new("only", "g"));
+        ws.active_environment = Some(ws.add_environment(g).unwrap());
+        ws.set_collection_env(cid, Some(dev_id)).unwrap();
+        assert!(dir.path().join("collections/my-api/_environments/dev.env.json").exists());
+        let file = fs::read_to_string(dir.path().join("collections/my-api/_environments/dev.env.json")).unwrap();
+        assert!(!file.contains("hidden"));
+
+        let (ws2, w) = Workspace::open(dir.path()).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let c2 = ws2.collection(cid).unwrap();
+        assert_eq!(c2.environments.len(), 1);
+        assert_eq!(c2.environments[0].variables[1].value, "hidden");
+        let scopes = ws2.var_scopes(Some(cid));
+        assert_eq!(scopes.get("host").unwrap(), "coll-dev");
+        assert_eq!(scopes.get("only").unwrap(), "g");
+        assert_eq!(ws2.var_scopes(None).get("host").unwrap(), "global");
+        // Folders never collide with the environments directory.
+        assert_eq!(c2.requests().len(), 3);
     }
 
     #[test]

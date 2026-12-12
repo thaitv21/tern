@@ -49,6 +49,8 @@ pub enum Dialog {
     },
     Environment {
         id: Option<Uuid>,
+        /// `Some(collection id)` for a collection-scoped environment.
+        collection: Option<Uuid>,
         name: String,
         vars: Vec<Variable>,
         show_secrets: bool,
@@ -97,16 +99,29 @@ impl Dialog {
         match id.and_then(|id| state.workspace.environment(id)) {
             Some(e) => Dialog::Environment {
                 id: Some(e.id),
+                collection: None,
                 name: e.name.clone(),
                 vars: e.variables.clone(),
                 show_secrets: false,
             },
             None => Dialog::Environment {
                 id: None,
+                collection: None,
                 name: "Globals".into(),
                 vars: state.workspace.globals.clone(),
                 show_secrets: false,
             },
+        }
+    }
+    /// Editor for an environment that belongs to `collection`.
+    pub fn collection_environment(state: &AppState, collection: Uuid, env: Uuid) -> Dialog {
+        let e = state.workspace.collection(collection).and_then(|c| c.environments.iter().find(|e| e.id == env));
+        Dialog::Environment {
+            id: Some(env),
+            collection: Some(collection),
+            name: e.map(|e| e.name.clone()).unwrap_or_default(),
+            vars: e.map(|e| e.variables.clone()).unwrap_or_default(),
+            show_secrets: false,
         }
     }
     pub fn container(state: &AppState, collection: Uuid, folder: Option<Uuid>) -> Dialog {
@@ -170,7 +185,9 @@ pub fn show(state: &mut AppState) {
                 }
             })
         }
-        Dialog::Environment { id, name, vars, show_secrets } => env_dialog(&ctx, state, *id, name, vars, show_secrets),
+        Dialog::Environment { id, collection, name, vars, show_secrets } => {
+            env_dialog(&ctx, state, *id, *collection, name, vars, show_secrets)
+        }
         Dialog::Container { collection, folder, name, description, auth, variables, scripts, pane } => {
             container_dialog(&ctx, state, *collection, *folder, name, description, auth, variables, scripts, pane)
         }
@@ -502,10 +519,12 @@ pub fn variables_table(ui: &mut Ui, id: &str, vars: &mut Vec<Variable>, show_sec
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn env_dialog(
     ctx: &egui::Context,
     state: &mut AppState,
     id: Option<Uuid>,
+    collection: Option<Uuid>,
     name: &mut String,
     vars: &mut Vec<Variable>,
     show_secrets: &mut bool,
@@ -518,10 +537,17 @@ fn env_dialog(
             ui.horizontal(|ui| {
                 ui.label("Name");
                 ui.add_sized([260.0, 20.0], TextEdit::singleline(name));
-                if Some(state.workspace.active_environment) == Some(id) {
+                let active = match collection {
+                    Some(cid) => state.workspace.collection_env.get(&cid).copied() == id,
+                    None => state.workspace.active_environment == id,
+                };
+                if active {
                     ui.weak("(active)");
                 } else if ui.button("Set active").clicked() {
-                    state.set_active_environment(id);
+                    match collection {
+                        Some(cid) => state.set_collection_env(cid, id),
+                        None => state.set_active_environment(id),
+                    }
                 }
             });
         } else {
@@ -536,8 +562,17 @@ fn env_dialog(
         ui.horizontal(|ui| {
             if ui.button("Save").clicked() {
                 vars.retain(|v| !v.key.trim().is_empty());
-                match id {
-                    Some(id) => {
+                match (id, collection) {
+                    (Some(id), Some(cid)) => {
+                        if let Some(e) =
+                            state.workspace.collection_mut(cid).and_then(|c| c.environments.iter_mut().find(|e| e.id == id))
+                        {
+                            e.name = name.trim().to_string();
+                            e.variables = vars.clone();
+                        }
+                        state.save_collection(cid);
+                    }
+                    (Some(id), None) => {
                         if let Some(e) = state.workspace.environment_mut(id) {
                             e.name = name.trim().to_string();
                             e.variables = vars.clone();
@@ -546,7 +581,7 @@ fn env_dialog(
                             state.toasts.error(format!("Save failed: {e}"));
                         }
                     }
-                    None => {
+                    (None, _) => {
                         state.workspace.globals = vars.clone();
                         if let Err(e) = state.workspace.save_globals() {
                             state.toasts.error(format!("Save failed: {e}"));
@@ -675,11 +710,7 @@ fn settings_dialog(ctx: &egui::Context, state: &mut AppState, s: &mut Settings, 
             ui.checkbox(&mut s.verify_tls, "");
             ui.end_row();
             ui.label("Proxy");
-            ui.add(
-                TextEdit::singleline(&mut s.proxy)
-                    .hint_text("http://host:port or socks5://host:port")
-                    .desired_width(260.0),
-            );
+            ui.add(TextEdit::singleline(&mut s.proxy.host).hint_text("proxy host (custom mode)").desired_width(260.0));
             ui.end_row();
             ui.label("Store cookies");
             ui.checkbox(&mut s.store_cookies, "");

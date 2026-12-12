@@ -8,7 +8,7 @@ use crate::widgets::*;
 use egui::{Color32, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 use postman_core::model::*;
 use postman_core::resolve::effective_auth;
-use postman_core::settings::{Settings, Theme};
+use postman_core::settings::Settings;
 
 const STORAGE_KEY: &str = "postman_rust_ui";
 
@@ -17,28 +17,15 @@ pub struct PostmanApp {
 }
 
 pub fn apply_theme(ctx: &egui::Context, settings: &Settings) {
-    ctx.set_theme(match settings.theme {
-        Theme::Dark => egui::Theme::Dark,
-        Theme::Light => egui::Theme::Light,
-    });
-    ctx.set_zoom_factor(settings.ui_scale.clamp(0.5, 2.5));
+    crate::theme::apply(ctx, settings);
 }
 
 impl PostmanApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> PostmanApp {
         let persisted: Option<PersistedUi> = cc.storage.and_then(|s| eframe::get_value(s, STORAGE_KEY));
-        let mut fonts = egui::FontDefinitions::default();
-        // Arrows and a few symbols only exist in the monospace font: use it as a fallback.
-        if let Some(mono) = fonts.families.get(&egui::FontFamily::Monospace).and_then(|f| f.first()).cloned() {
-            fonts.families.entry(egui::FontFamily::Proportional).or_default().push(mono);
-        }
-        cc.egui_ctx.set_fonts(fonts);
+        crate::theme::install_fonts(&cc.egui_ctx);
         let state = AppState::new(cc.egui_ctx.clone(), persisted);
         apply_theme(&cc.egui_ctx, &state.settings);
-        cc.egui_ctx.global_style_mut(|s| {
-            s.spacing.item_spacing = egui::vec2(8.0, 5.0);
-            s.spacing.button_padding = egui::vec2(8.0, 3.0);
-        });
         PostmanApp { state }
     }
 }

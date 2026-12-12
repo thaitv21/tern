@@ -248,6 +248,9 @@ pub struct HttpRequest {
     pub url: String,
     /// All query params (enabled ones mirror the URL; disabled ones are kept for the table).
     pub params: Vec<KeyValue>,
+    /// REST path variables: values for `:name` segments of the URL path (Postman `url.variable`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path_vars: Vec<KeyValue>,
     pub headers: Vec<KeyValue>,
     pub body: Body,
     pub auth: Auth,
@@ -259,6 +262,7 @@ impl Default for HttpRequest {
             method: "GET".into(),
             url: String::new(),
             params: vec![],
+            path_vars: vec![],
             headers: vec![],
             body: Body::None,
             auth: Auth::Inherit,
@@ -774,6 +778,9 @@ pub struct Collection {
     pub items: Vec<Item>,
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: Extra,
+    /// Environments that belong to this collection (stored in `<collection>/_environments/`).
+    #[serde(skip)]
+    pub environments: Vec<Environment>,
 }
 
 impl Default for Collection {
@@ -787,6 +794,7 @@ impl Default for Collection {
             scripts: Scripts::default(),
             items: vec![],
             extra: Extra::new(),
+            environments: vec![],
         }
     }
 }

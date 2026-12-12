@@ -9,6 +9,7 @@ use uuid::Uuid;
 pub const SCHEMA_V21: &str = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
 const EXT_KEY: &str = "_postman_rust";
 const REQ_UNKNOWN: &str = "_request";
+const ENVS_KEY: &str = "_postman_rust_environments";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportKind {
@@ -384,7 +385,8 @@ fn import_request_item(item: &Value) -> Request {
         "file" => Body::Binary { path: s(body_v.and_then(|b| b.pointer("/file/src"))) },
         _ => Body::None,
     };
-    let kind = RequestKind::Http(HttpRequest { method, url, params, headers, body, auth });
+    let path_vars = crate::url_util::path_vars_from_url(&url, &kv_list(req.get("url").and_then(|u| u.get("variable"))));
+    let kind = RequestKind::Http(HttpRequest { method, url, params, path_vars, headers, body, auth });
     Request { id, name, description, kind, scripts, extra }
 }
 
@@ -439,8 +441,13 @@ pub fn import_collection(text: &str) -> Result<Collection> {
         variables: variables(v.get("variable")),
         scripts: scripts(v.get("event")),
         items: import_items(v.get("item")),
+        environments: vec![],
         extra,
     };
+    // Collection-scoped environments (Postman-Rust extension).
+    if let Some(Value::Array(envs)) = c.extra.remove(ENVS_KEY) {
+        c.environments = envs.iter().filter_map(|e| import_environment(&e.to_string()).ok()).collect();
+    }
     if c.auth == Auth::Inherit {
         c.auth = Auth::None;
     }
@@ -511,7 +518,11 @@ fn export_request(r: &Request) -> Value {
             if let Some(b) = body {
                 req.insert("body".into(), b);
             }
-            req.insert("url".into(), url_json(&h.url, &h.params));
+            let mut url = url_json(&h.url, &h.params);
+            if !h.path_vars.is_empty() {
+                url["variable"] = kv_json(&h.path_vars);
+            }
+            req.insert("url".into(), url);
         }
         RequestKind::GraphQl(g) => {
             req.insert("method".into(), json!("POST"));
@@ -598,6 +609,9 @@ pub fn export_collection(c: &Collection) -> Value {
     if !c.variables.is_empty() {
         root.insert("variable".into(), variables_json(&c.variables));
     }
+    if !c.environments.is_empty() {
+        root.insert(ENVS_KEY.into(), Value::Array(c.environments.iter().map(export_environment).collect()));
+    }
     Value::Object(root)
 }
 
@@ -675,6 +689,9 @@ mod tests {
     fn export_import_round_trip() {
         let mut c = import_collection(FIXTURE).unwrap();
         c.items.push(Item::Request(Request::new("socket", Protocol::WebSocket.new_kind())));
+        let mut env = Environment::new("Coll env");
+        env.variables.push(Variable::new("k", "v"));
+        c.environments.push(env);
         let exported = serde_json::to_string(&export_collection(&c)).unwrap();
         assert_eq!(detect(&exported), ImportKind::Collection);
         let back = import_collection(&exported).unwrap();

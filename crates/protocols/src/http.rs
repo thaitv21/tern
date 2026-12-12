@@ -3,7 +3,7 @@
 use crate::error::{ErrorKind, ProtocolError};
 use bytes::Bytes;
 use postman_core::resolve::{ResolvedBody, ResolvedHttpRequest, urlencode};
-use postman_core::settings::Settings;
+use postman_core::settings::{ProxyMode, ProxySettings, Settings};
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -18,6 +18,8 @@ pub struct HttpClient {
     pub cookies: CookieJar,
     pub timeout: Option<Duration>,
     pub verify_tls: bool,
+    /// Proxy configuration, also used by WebSocket/Socket.IO tunnelling.
+    pub proxy: ProxySettings,
 }
 
 impl HttpClient {
@@ -36,10 +38,20 @@ impl HttpClient {
         if settings.timeout_ms > 0 {
             b = b.timeout(Duration::from_millis(settings.timeout_ms));
         }
-        if !settings.proxy.trim().is_empty() {
-            let proxy = reqwest::Proxy::all(settings.proxy.trim())
-                .map_err(|e| ProtocolError::new(ErrorKind::InvalidUrl, format!("invalid proxy: {e}")))?;
-            b = b.proxy(proxy);
+        match settings.proxy.mode {
+            ProxyMode::None => b = b.no_proxy(),
+            ProxyMode::System => {}
+            ProxyMode::Custom => {
+                if let Some(url) = settings.proxy.url() {
+                    let mut proxy = reqwest::Proxy::all(&url)
+                        .map_err(|e| ProtocolError::new(ErrorKind::InvalidUrl, format!("invalid proxy {url}: {e}")))?;
+                    if settings.proxy.auth {
+                        proxy = proxy.basic_auth(&settings.proxy.username, &settings.proxy.password);
+                    }
+                    proxy = proxy.no_proxy(reqwest::NoProxy::from_string(&settings.proxy.bypass));
+                    b = b.proxy(proxy);
+                }
+            }
         }
         let inner = b.build()?;
         Ok(HttpClient {
@@ -47,6 +59,7 @@ impl HttpClient {
             cookies,
             timeout: (settings.timeout_ms > 0).then(|| Duration::from_millis(settings.timeout_ms)),
             verify_tls: settings.verify_tls,
+            proxy: settings.proxy.clone(),
         })
     }
 }

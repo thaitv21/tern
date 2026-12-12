@@ -252,7 +252,8 @@ pub fn parse(command: &str) -> Result<HttpRequest> {
         }
     });
     let params = params_from_url(&url, &[]);
-    Ok(HttpRequest { method, url, params, headers, body, auth })
+    let path_vars = crate::url_util::path_vars_from_url(&url, &[]);
+    Ok(HttpRequest { method, url, params, path_vars, headers, body, auth })
 }
 
 #[cfg(test)]
