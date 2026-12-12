@@ -26,7 +26,18 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rumqttc = { version = "0.25", features = ["websocket"] }
 rustls = "0.23"
 rustls-platform-verifier = "0.7"
+tonic = { version = "0.14", features = ["tls-aws-lc", "tls-native-roots", "tls-webpki-roots"] }
+tonic-reflection = { version = "0.14", default-features = false }
+prost = "0.14"
+tonic-prost = "0.14"
+prost-reflect = { version = "0.16", features = ["serde"] }
+protox = "0.10"
+http = "1"
+tokio-stream = "0.1"
 
 [dev-dependencies]
 wiremock = "0.6"
 tempfile.workspace = true
+tonic-health = "0.14"
+tonic-reflection = { version = "0.14", features = ["server"] }
+tokio-stream = { version = "0.1", features = ["net"] }
