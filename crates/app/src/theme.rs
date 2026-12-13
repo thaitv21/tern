@@ -385,11 +385,11 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T,
 /// Icon rail entry (icon above a small label), used for the far-left navigation.
 pub fn rail_button(ui: &mut Ui, icon: &str, label: &str, selected: bool) -> Response {
     let p = pal(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(64.0, 52.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(64.0), 54.0), Sense::click());
     if selected {
-        ui.painter().rect_filled(rect.shrink2(vec2(6.0, 2.0)), 6.0, p.selected);
+        ui.painter().rect_filled(rect.shrink2(vec2(8.0, 2.0)), 6.0, p.selected);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect.shrink2(vec2(6.0, 2.0)), 6.0, p.hover);
+        ui.painter().rect_filled(rect.shrink2(vec2(8.0, 2.0)), 6.0, p.hover);
     }
     let color = if selected { p.text } else { p.text_muted };
     ui.painter().text(

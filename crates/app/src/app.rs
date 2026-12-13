@@ -24,7 +24,7 @@ const SHELL_KEY: &str = "postman_rust_shell";
 
 const HEADER_H: f32 = 40.0;
 const STATUS_H: f32 = 26.0;
-const RAIL_W: f32 = 64.0;
+const RAIL_W: f32 = 84.0;
 const TAB_H: f32 = 36.0;
 const TAB_MAX_W: f32 = 200.0;
 const TAB_MIN_W: f32 = 110.0;
