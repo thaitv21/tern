@@ -3,7 +3,6 @@
 use crate::error::chain;
 use crate::session::{Direction, Message, Payload, SessionCommand, SessionHandle, SessionSide, Waker, channel};
 use futures_util::{SinkExt, StreamExt};
-use postman_core::settings::ProxySettings;
 use rustls::ClientConfig;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -12,6 +11,7 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::sync::Arc;
 use std::time::Duration;
+use tern_core::settings::ProxySettings;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;

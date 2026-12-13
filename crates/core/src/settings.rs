@@ -186,19 +186,27 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Settings file location. `POSTMAN_RUST_SETTINGS` overrides it (portable mode, tests).
+    /// Settings file location. `TERN_SETTINGS` overrides it (portable mode, tests).
     pub fn config_path() -> Option<PathBuf> {
-        if let Some(p) = std::env::var_os("POSTMAN_RUST_SETTINGS") {
+        if let Some(p) = std::env::var_os("TERN_SETTINGS") {
             return Some(PathBuf::from(p));
         }
+        directories::ProjectDirs::from("dev", "tern", "Tern").map(|d| d.config_dir().join("settings.json"))
+    }
+
+    /// Settings file of the app before it was renamed to Tern ("Postman-Rust").
+    fn legacy_config_path() -> Option<PathBuf> {
         directories::ProjectDirs::from("dev", "postman-rust", "PostmanRust")
             .map(|d| d.config_dir().join("settings.json"))
     }
 
+    /// Workspace folder of the app before it was renamed (`~/PostmanRust`).
+    fn legacy_workspace_path() -> Option<PathBuf> {
+        directories::UserDirs::new().map(|u| u.home_dir().join("PostmanRust"))
+    }
+
     pub fn default_workspace_path() -> PathBuf {
-        directories::UserDirs::new()
-            .map(|u| u.home_dir().join("PostmanRust"))
-            .unwrap_or_else(|| PathBuf::from("PostmanRust"))
+        directories::UserDirs::new().map(|u| u.home_dir().join("Tern")).unwrap_or_else(|| PathBuf::from("Tern"))
     }
 
     pub fn workspace_path(&self) -> PathBuf {
@@ -206,10 +214,26 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
-        Self::config_path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|d| serde_json::from_slice(&d).ok())
-            .unwrap_or_default()
+        let read = |p: Option<PathBuf>| -> Option<Settings> {
+            p.and_then(|p| std::fs::read(p).ok()).and_then(|d| serde_json::from_slice(&d).ok())
+        };
+        if let Some(s) = read(Self::config_path()) {
+            return s;
+        }
+        // First launch after the rename: keep the old settings and the old workspace folder
+        // (data is never moved; the workspace simply stays where it is).
+        if std::env::var_os("TERN_SETTINGS").is_some() {
+            return Settings::default();
+        }
+        let mut s = read(Self::legacy_config_path()).unwrap_or_default();
+        if s.workspace_path.is_none()
+            && let Some(old) = Self::legacy_workspace_path().filter(|p| p.join("workspace.json").exists())
+            && !Self::default_workspace_path().exists()
+        {
+            s.workspace_path = Some(old);
+        }
+        let _ = s.save();
+        s
     }
 
     pub fn save(&self) -> Result<()> {

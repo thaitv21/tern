@@ -13,9 +13,9 @@ use crate::tab::{ResponsePane, Tab};
 use crate::theme::{self, Palette, pal};
 use crate::widgets::{code_view, human_duration, human_size};
 use egui::{Align, Color32, FontId, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
-use postman_protocols::{ErrorKind, HttpResponse, ProtocolError};
-use postman_runner::pipeline::PipelineOutput;
-use postman_script::ConsoleLevel;
+use tern_protocols::{ErrorKind, HttpResponse, ProtocolError};
+use tern_runner::pipeline::PipelineOutput;
+use tern_script::ConsoleLevel;
 
 /// Bodies larger than this are truncated for display (the full body can still be saved).
 const MAX_RENDER: usize = 2 * 1024 * 1024;

@@ -7,9 +7,12 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 pub const SCHEMA_V21: &str = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
-const EXT_KEY: &str = "_postman_rust";
+const EXT_KEY: &str = "_tern";
+/// Key used before the app was renamed; still read on import.
+const LEGACY_EXT_KEY: &str = "_postman_rust";
 const REQ_UNKNOWN: &str = "_request";
-const ENVS_KEY: &str = "_postman_rust_environments";
+const ENVS_KEY: &str = "_tern_environments";
+const LEGACY_ENVS_KEY: &str = "_postman_rust_environments";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportKind {
@@ -281,7 +284,8 @@ fn import_request_item(item: &Value) -> Request {
     let mut extra = Map::new();
     if let Value::Object(o) = item {
         for (k, v) in o {
-            if !["name", "request", "event", "description", "id", EXT_KEY, "item"].contains(&k.as_str()) {
+            if !["name", "request", "event", "description", "id", EXT_KEY, LEGACY_EXT_KEY, "item"].contains(&k.as_str())
+            {
                 extra.insert(k.clone(), v.clone());
             }
         }
@@ -290,7 +294,11 @@ fn import_request_item(item: &Value) -> Request {
     let scripts = scripts(item.get("event"));
     let id = parse_uuid(item.get("id"));
 
-    if let Some(kind) = item.get(EXT_KEY).and_then(|v| serde_json::from_value::<RequestKind>(v.clone()).ok()) {
+    if let Some(kind) = item
+        .get(EXT_KEY)
+        .or_else(|| item.get(LEGACY_EXT_KEY))
+        .and_then(|v| serde_json::from_value::<RequestKind>(v.clone()).ok())
+    {
         return Request { id, name, description: String::new(), kind, scripts, extra };
     }
 
@@ -444,8 +452,8 @@ pub fn import_collection(text: &str) -> Result<Collection> {
         environments: vec![],
         extra,
     };
-    // Collection-scoped environments (Postman-Rust extension).
-    if let Some(Value::Array(envs)) = c.extra.remove(ENVS_KEY) {
+    // Collection-scoped environments (Tern extension).
+    if let Some(Value::Array(envs)) = c.extra.remove(ENVS_KEY).or_else(|| c.extra.remove(LEGACY_ENVS_KEY)) {
         c.environments = envs.iter().filter_map(|e| import_environment(&e.to_string()).ok()).collect();
     }
     if c.auth == Auth::Inherit {
@@ -641,7 +649,7 @@ pub fn export_environment(e: &Environment) -> Value {
             "enabled": v.enabled,
         })).collect::<Vec<_>>(),
         "_postman_variable_scope": "environment",
-        "_postman_exported_using": "Postman-Rust",
+        "_postman_exported_using": "Tern",
     })
 }
 

@@ -2,9 +2,9 @@
 
 use crate::exec::ExecOutput;
 use crate::runtime::Pending;
-use postman_core::model::Request;
-use postman_protocols::graphql::GraphQlSchema;
 use serde::{Deserialize, Serialize};
+use tern_core::model::Request;
+use tern_protocols::graphql::GraphQlSchema;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +78,7 @@ pub struct Tab {
     pub ui: TabUi,
     pub running: Option<Pending<ExecOutput>>,
     /// Variable scopes and environment at send time, to persist script changes.
-    pub sent_with: Option<(postman_core::vars::VarScopes, Option<Uuid>)>,
+    pub sent_with: Option<(tern_core::vars::VarScopes, Option<Uuid>)>,
     pub last: Option<ExecOutput>,
     /// Increments on each new response (cache key for rendering).
     pub generation: u64,

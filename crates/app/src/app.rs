@@ -12,11 +12,11 @@ use egui::{
     Align, Align2, Color32, FontId, Frame, Galley, Id, Key, KeyboardShortcut, Layout, Margin, Modifiers, Rect,
     Response, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
-use postman_core::model::*;
-use postman_core::resolve::effective_auth;
-use postman_core::settings::{Settings, Theme};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tern_core::model::*;
+use tern_core::resolve::effective_auth;
+use tern_core::settings::{Settings, Theme};
 use uuid::Uuid;
 
 const STORAGE_KEY: &str = "postman_rust_ui";
@@ -30,7 +30,7 @@ const TAB_MAX_W: f32 = 200.0;
 const TAB_MIN_W: f32 = 110.0;
 const SEARCH_LIMIT: usize = 50;
 
-pub struct PostmanApp {
+pub struct TernApp {
     pub(crate) state: AppState,
     shell: Shell,
 }
@@ -64,8 +64,8 @@ pub fn apply_theme(ctx: &egui::Context, settings: &Settings) {
     crate::theme::apply(ctx, settings);
 }
 
-impl PostmanApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> PostmanApp {
+impl TernApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> TernApp {
         let persisted: Option<PersistedUi> = cc.storage.and_then(|s| eframe::get_value(s, STORAGE_KEY));
         let prefs: ShellPrefs = cc.storage.and_then(|s| eframe::get_value(s, SHELL_KEY)).unwrap_or_default();
         crate::theme::install_fonts(&cc.egui_ctx);
@@ -73,13 +73,13 @@ impl PostmanApp {
         state.sidebar_collapsed = prefs.sidebar_collapsed;
         state.show_console = prefs.show_console;
         apply_theme(&cc.egui_ctx, &state.settings);
-        PostmanApp { state, shell: Shell::default() }
+        TernApp { state, shell: Shell::default() }
     }
 }
 
-impl eframe::App for PostmanApp {
+impl eframe::App for TernApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let PostmanApp { state, shell } = self;
+        let TernApp { state, shell } = self;
         state.poll();
         shortcuts(state, shell);
         let p = pal(ui);
@@ -275,7 +275,7 @@ fn header(ui: &mut Ui, state: &mut AppState, search: &mut Search) {
         .scope_builder(UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             crate::logo::paint(ui, 22.0);
-            ui.label(RichText::new("Postman-Rust").strong().size(14.0).color(p.text));
+            ui.label(RichText::new("Tern").strong().size(14.0).color(p.text));
             ui.add_space(8.0);
             workspace_menu(ui, state);
             ui.add_space(2.0);
@@ -1015,7 +1015,7 @@ fn welcome(ui: &mut Ui, state: &mut AppState) {
         ui.vertical_centered(|ui| {
             crate::logo::paint(ui, 64.0);
             ui.add_space(12.0);
-            ui.label(RichText::new("Postman-Rust").size(22.0).strong().color(p.text));
+            ui.label(RichText::new("Tern").size(22.0).strong().color(p.text));
             ui.add_space(2.0);
             ui.label(
                 RichText::new("A lightweight native API client. Pick a request type to get started.")
@@ -1159,7 +1159,7 @@ fn http_view(ui: &mut Ui, state: &mut AppState, idx: usize) {
                 let tab = &state.tabs[idx];
                 let coll = tab.source.and_then(|s| state.workspace.collection(s.collection));
                 if let Some(r) = crate::exec::resolve(&tab.draft, coll, &scopes) {
-                    state.dialog = Some(Dialog::Code { request: r, target: postman_core::codegen::Target::Curl });
+                    state.dialog = Some(Dialog::Code { request: r, target: tern_core::codegen::Target::Curl });
                 }
             }
         }

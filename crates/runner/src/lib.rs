@@ -5,17 +5,17 @@ pub mod pipeline;
 
 use indexmap::IndexMap;
 use pipeline::{PipelineInput, execute};
-use postman_core::model::{Collection, Protocol};
-use postman_core::vars::VarScopes;
-use postman_protocols::http::HttpClient;
-use postman_script::{NextRequest, TestResult};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use tern_core::model::{Collection, Protocol};
+use tern_core::vars::VarScopes;
+use tern_protocols::http::HttpClient;
+use tern_script::{NextRequest, TestResult};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-pub use postman_script;
+pub use tern_script;
 
 #[derive(Clone)]
 pub struct RunConfig {

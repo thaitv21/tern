@@ -2,13 +2,13 @@
 
 use crate::error::{ErrorKind, ProtocolError};
 use bytes::Bytes;
-use postman_core::resolve::{ResolvedBody, ResolvedHttpRequest, urlencode};
-use postman_core::settings::{ProxyMode, ProxySettings, Settings};
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tern_core::resolve::{ResolvedBody, ResolvedHttpRequest, urlencode};
+use tern_core::settings::{ProxyMode, ProxySettings, Settings};
 
 pub type CookieJar = Arc<CookieStoreMutex>;
 
@@ -25,7 +25,7 @@ pub struct HttpClient {
 impl HttpClient {
     pub fn new(settings: &Settings, cookies: CookieJar) -> Result<HttpClient, ProtocolError> {
         let mut b = reqwest::Client::builder()
-            .user_agent(concat!("PostmanRust/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Tern/", env!("CARGO_PKG_VERSION")))
             .danger_accept_invalid_certs(!settings.verify_tls)
             .redirect(if settings.follow_redirects {
                 reqwest::redirect::Policy::limited(settings.max_redirects.max(1))

@@ -1,11 +1,11 @@
 [package]
-name = "postman-core"
+name = "tern-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "postman_core"
+name = "tern_core"
 
 [dependencies]
 serde.workspace = true

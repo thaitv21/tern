@@ -4,10 +4,10 @@ use crate::highlight::{Lang, highlight};
 use crate::theme::{self, pal};
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Align2, Color32, FontId, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui, pos2, vec2};
-use postman_core::model::*;
-use postman_core::vars::VarScopes;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tern_core::model::*;
+use tern_core::vars::VarScopes;
 
 // ---------------------------------------------------------------------------------------------
 // Colors
@@ -99,7 +99,7 @@ fn var_cell(
 
 /// Shows resolved values of variables used in `text` on hover.
 pub fn var_tooltip(resp: egui::Response, text: &str, scopes: &VarScopes) -> egui::Response {
-    let vars = postman_core::vars::find_vars(text);
+    let vars = tern_core::vars::find_vars(text);
     if vars.is_empty() {
         return resp;
     }

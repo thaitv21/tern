@@ -9,14 +9,14 @@ use egui::{
     Align, Align2, Color32, FontId, Layout, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui, UiBuilder, pos2,
     vec2,
 };
-use postman_core::codegen::{Target, generate};
-use postman_core::model::*;
-use postman_core::postman::{
+use tern_core::codegen::{Target, generate};
+use tern_core::model::*;
+use tern_core::postman::{
     ImportKind, detect, export_collection as export_coll_json, export_environment as export_env_json,
 };
-use postman_core::resolve::ResolvedHttpRequest;
-use postman_core::settings::{ProxyKind, ProxyMode, Settings, Theme};
-use postman_core::vars::VarScopes;
+use tern_core::resolve::ResolvedHttpRequest;
+use tern_core::settings::{ProxyKind, ProxyMode, Settings, Theme};
+use tern_core::vars::VarScopes;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -527,12 +527,12 @@ fn confirm_close(ctx: &egui::Context, state: &mut AppState, tab: Uuid, name: &st
 
 // ------------------------------------------------------------------ import / export
 
-fn unique_ids(c: &mut Collection, ws: &postman_core::storage::Workspace) {
+fn unique_ids(c: &mut Collection, ws: &tern_core::storage::Workspace) {
     if ws.collection(c.id).is_some() {
         c.id = Uuid::new_v4();
     }
     // Request ids must be unique across the workspace for tab linking.
-    fn walk(items: &mut [Item], ws: &postman_core::storage::Workspace) {
+    fn walk(items: &mut [Item], ws: &tern_core::storage::Workspace) {
         for i in items {
             match i {
                 Item::Request(r) => {
@@ -558,7 +558,7 @@ fn is_curl(t: &str) -> bool {
 
 /// OpenAPI / Swagger document (a Postman file that merely mentions "openapi" is not one).
 fn is_openapi(t: &str) -> bool {
-    postman_core::openapi::detect(t) && !t.contains("schema.getpostman.com") && !t.contains("_postman_variable_scope")
+    tern_core::openapi::detect(t) && !t.contains("schema.getpostman.com") && !t.contains("_postman_variable_scope")
 }
 
 /// Human-readable format of an import text (`None` when empty).
@@ -584,14 +584,14 @@ fn detect_format(text: &str) -> Option<&'static str> {
 pub fn import_text(state: &mut AppState, text: &str) -> Result<String, String> {
     let t = text.trim();
     if is_curl(t) {
-        let h = postman_core::curl::parse(t).map_err(|e| e.to_string())?;
-        let name = postman_core::url_util::split_query(&h.url).0;
+        let h = tern_core::curl::parse(t).map_err(|e| e.to_string())?;
+        let name = tern_core::url_util::split_query(&h.url).0;
         state.open_draft(Request::new(name, RequestKind::Http(h)));
         return Ok("Imported cURL command into a new tab".into());
     }
     // OpenAPI must be checked before the Postman detection.
     if is_openapi(t) {
-        let mut c = postman_core::openapi::import(t).map_err(|e| e.to_string())?;
+        let mut c = tern_core::openapi::import(t).map_err(|e| e.to_string())?;
         unique_ids(&mut c, &state.workspace);
         let name = c.name.clone();
         let n = c.requests().len();
@@ -600,7 +600,7 @@ pub fn import_text(state: &mut AppState, text: &str) -> Result<String, String> {
     }
     match detect(t) {
         ImportKind::Collection => {
-            let mut c = postman_core::postman::import_collection(t).map_err(|e| e.to_string())?;
+            let mut c = tern_core::postman::import_collection(t).map_err(|e| e.to_string())?;
             unique_ids(&mut c, &state.workspace);
             let name = c.name.clone();
             let n = c.requests().len();
@@ -608,7 +608,7 @@ pub fn import_text(state: &mut AppState, text: &str) -> Result<String, String> {
             Ok(format!("Imported collection \"{name}\" ({n} requests)"))
         }
         ImportKind::Environment => {
-            let mut e = postman_core::postman::import_environment(t).map_err(|e| e.to_string())?;
+            let mut e = tern_core::postman::import_environment(t).map_err(|e| e.to_string())?;
             if state.workspace.environment(e.id).is_some() {
                 e.id = Uuid::new_v4();
             }
@@ -765,7 +765,7 @@ fn import_dialog(
 pub fn export_collection(state: &mut AppState, cid: Uuid) {
     let Some(c) = state.workspace.collection(cid) else { return };
     let json = serde_json::to_string_pretty(&export_coll_json(c)).unwrap_or_default();
-    let file = format!("{}.postman_collection.json", postman_core::slug::slugify(&c.name));
+    let file = format!("{}.postman_collection.json", tern_core::slug::slugify(&c.name));
     if let Some(p) = rfd::FileDialog::new().set_file_name(file).save_file() {
         match std::fs::write(&p, json) {
             Ok(()) => state.toasts.info(format!("Exported to {}", p.display())),
@@ -777,7 +777,7 @@ pub fn export_collection(state: &mut AppState, cid: Uuid) {
 pub fn export_environment(state: &mut AppState, id: Uuid) {
     let Some(e) = state.workspace.environment(id) else { return };
     let json = serde_json::to_string_pretty(&export_env_json(e)).unwrap_or_default();
-    let file = format!("{}.postman_environment.json", postman_core::slug::slugify(&e.name));
+    let file = format!("{}.postman_environment.json", tern_core::slug::slugify(&e.name));
     if let Some(p) = rfd::FileDialog::new().set_file_name(file).save_file() {
         match std::fs::write(&p, json) {
             Ok(()) => state.toasts.info(format!("Exported to {}", p.display())),
@@ -1622,7 +1622,7 @@ fn theme_card(ui: &mut Ui, c: &theme::Palette, label: &str, selected: bool) -> R
 }
 
 fn settings_themes(ui: &mut Ui, s: &mut Settings) {
-    settings_title(ui, "Themes", "Choose how Postman-Rust looks.");
+    settings_title(ui, "Themes", "Choose how Tern looks.");
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 20.0;
         if theme_card(ui, &theme::DARK, "Dark", s.theme == Theme::Dark).clicked() {
@@ -1684,7 +1684,7 @@ fn about_content(ui: &mut Ui) {
         ui.add_space(8.0);
         crate::logo::paint(ui, 64.0);
         ui.add_space(8.0);
-        ui.label(RichText::new("Postman-Rust").size(18.0).strong().color(p.text));
+        ui.label(RichText::new("Tern").size(18.0).strong().color(p.text));
         ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(p.text_muted));
         ui.add_space(6.0);
         ui.label(RichText::new("A lightweight native API client written in Rust.").color(p.text));
@@ -1722,7 +1722,7 @@ fn about_dialog(ctx: &egui::Context) -> bool {
 // ------------------------------------------------------------------ cookies
 
 fn cookies_dialog(ctx: &egui::Context, state: &mut AppState, filter: &mut String) -> bool {
-    use postman_protocols::http::{clear_cookies, list_cookies, remove_cookie};
+    use tern_protocols::http::{clear_cookies, list_cookies, remove_cookie};
     let mut keep = true;
     let cookies = list_cookies(&state.cookies);
     let mut domains: Vec<(String, usize)> = vec![];
@@ -1887,8 +1887,7 @@ fn cookies_dialog(ctx: &egui::Context, state: &mut AppState, filter: &mut String
         None => d.remove::<String>(sel_id),
     });
     if changed {
-        let _ =
-            postman_protocols::http::save_cookies(&state.cookies, &state.workspace.local_dir().join("cookies.json"));
+        let _ = tern_protocols::http::save_cookies(&state.cookies, &state.workspace.local_dir().join("cookies.json"));
     }
     if escape_pressed(ctx) {
         keep = false;
@@ -2022,7 +2021,7 @@ fn rest_resource_dialog(
         theme::section_label(ui, "Requests to be created");
         ui.add_space(2.0);
         let preview =
-            (!resource.trim().is_empty()).then(|| postman_core::rest::crud_folder(resource.trim(), base_url.trim()));
+            (!resource.trim().is_empty()).then(|| tern_core::rest::crud_folder(resource.trim(), base_url.trim()));
         let mut requests = vec![];
         if let Some(f) = &preview {
             collect_requests(&f.items, &mut requests);
@@ -2065,7 +2064,7 @@ fn rest_resource_dialog(
         }
         footer(ui, None, |ui| {
             if ui.add_enabled(!resource.trim().is_empty(), theme::primary_button(ui, "Create")).clicked() {
-                let f = postman_core::rest::crud_folder(resource.trim(), base_url.trim());
+                let f = tern_core::rest::crud_folder(resource.trim(), base_url.trim());
                 if let Some(c) = state.workspace.collection_mut(collection) {
                     c.insert(folder, Item::Folder(f));
                 }

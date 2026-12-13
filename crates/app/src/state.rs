@@ -5,12 +5,12 @@ use crate::exec::{ExecInput, execute};
 use crate::runtime::Rt;
 use crate::tab::{PersistedTab, PersistedUi, Tab, TabSource};
 use crate::toasts::Toasts;
-use postman_core::history::{History, HistoryEntry};
-use postman_core::model::*;
-use postman_core::settings::Settings;
-use postman_core::storage::Workspace;
-use postman_core::vars::VarScopes;
-use postman_protocols::http::{CookieJar, HttpClient, load_cookies, save_cookies};
+use tern_core::history::{History, HistoryEntry};
+use tern_core::model::*;
+use tern_core::settings::Settings;
+use tern_core::storage::Workspace;
+use tern_core::vars::VarScopes;
+use tern_protocols::http::{CookieJar, HttpClient, load_cookies, save_cookies};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,7 +85,7 @@ impl AppState {
             Ok(w) => w,
             Err(e) => {
                 toasts.error(format!("Cannot open workspace {}: {e}", root.display()));
-                let fallback = std::env::temp_dir().join("PostmanRust");
+                let fallback = std::env::temp_dir().join("Tern");
                 Workspace::open(&fallback).expect("cannot open fallback workspace")
             }
         };
@@ -148,17 +148,15 @@ impl AppState {
         c.variables.push(Variable::new("baseUrl", "https://httpbin.org"));
         let mut get = Request::new_http("Get with params", "GET", "{{baseUrl}}/get?hello=world");
         if let RequestKind::Http(h) = &mut get.kind {
-            h.params = postman_core::url_util::params_from_url(&h.url, &[]);
+            h.params = tern_core::url_util::params_from_url(&h.url, &[]);
         }
         get.scripts.test =
             "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));\npm.test(\"Echoes the param\", () => {\n  pm.expect(pm.response.json().args.hello).to.eql(\"world\");\n});"
                 .into();
         let mut post = Request::new_http("Post JSON", "POST", "{{baseUrl}}/post");
         if let RequestKind::Http(h) = &mut post.kind {
-            h.body = Body::Raw {
-                text: "{\n  \"name\": \"Postman-Rust\",\n  \"id\": \"{{$guid}}\"\n}".into(),
-                lang: RawLang::Json,
-            };
+            h.body =
+                Body::Raw { text: "{\n  \"name\": \"Tern\",\n  \"id\": \"{{$guid}}\"\n}".into(), lang: RawLang::Json };
         }
         let gql = Request::new(
             "GraphQL countries",
@@ -175,7 +173,7 @@ impl AppState {
             "WebSocket echo",
             RequestKind::WebSocket(WsRequest {
                 url: "wss://echo.websocket.org".into(),
-                message: "Hello from Postman-Rust".into(),
+                message: "Hello from Tern".into(),
                 ..Default::default()
             }),
         );
@@ -187,8 +185,8 @@ impl AppState {
             "MQTT test broker",
             RequestKind::Mqtt(MqttRequest {
                 url: "mqtt://test.mosquitto.org:1883".into(),
-                subscriptions: vec![MqttSubscription { topic: "postman-rust/demo/#".into(), qos: 0, enabled: true }],
-                publish_topic: "postman-rust/demo/hello".into(),
+                subscriptions: vec![MqttSubscription { topic: "tern/demo/#".into(), qos: 0, enabled: true }],
+                publish_topic: "tern/demo/hello".into(),
                 payload: "{\"hello\": \"mqtt\"}".into(),
                 ..Default::default()
             }),
@@ -244,7 +242,7 @@ impl AppState {
             Err(e) => self.console_push(ConsoleKind::Error, format!("{method} {url} \u{2192} Error: {e}")),
         }
         for line in &out.console {
-            use postman_script::ConsoleLevel;
+            use tern_script::ConsoleLevel;
             let kind = match line.level {
                 ConsoleLevel::Log => ConsoleKind::Log,
                 ConsoleLevel::Info => ConsoleKind::Info,
@@ -681,7 +679,7 @@ impl AppState {
         env: Option<Uuid>,
         collection: Option<Uuid>,
     ) {
-        use postman_runner::pipeline::{apply_diff, diff};
+        use tern_runner::pipeline::{apply_diff, diff};
         let mut env_changes = diff(&before.environment, &after.environment);
         // Keys owned by the collection's active environment (or new keys while one is active) go there.
         if let Some(cid) = collection
@@ -744,16 +742,16 @@ impl AppState {
         let RequestKind::GraphQl(g) = &tab.draft.kind else { return };
         let collection = tab.source.and_then(|s| self.workspace.collection(s.collection));
         let scopes = self.scopes_for(tab);
-        let resolved = postman_core::resolve::resolve_graphql(
+        let resolved = tern_core::resolve::resolve_graphql(
             g,
-            &postman_core::resolve::effective_auth(collection, tab.draft.id, &g.auth),
+            &tern_core::resolve::effective_auth(collection, tab.draft.id, &g.auth),
             &scopes,
         );
         let client = self.client.clone();
         let pending = self.rt.spawn(&self.ctx, async move {
             let headers: Vec<(String, String)> =
                 resolved.headers.into_iter().filter(|(k, _)| !k.eq_ignore_ascii_case("content-length")).collect();
-            postman_protocols::graphql::introspect(&client, &resolved.url, &headers).await.map_err(|e| e.to_string())
+            tern_protocols::graphql::introspect(&client, &resolved.url, &headers).await.map_err(|e| e.to_string())
         });
         if let Some(tab) = self.tabs.get_mut(idx) {
             tab.schema = crate::tab::GraphQlSchemaState::Loading(pending);

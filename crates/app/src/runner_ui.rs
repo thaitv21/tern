@@ -6,14 +6,14 @@ use crate::state::AppState;
 use crate::theme::{self, pal};
 use crate::widgets::{human_duration, human_size};
 use egui::{Align, Layout, RichText, Sense, Stroke, Ui, vec2};
-use postman_core::model::{Collection, Item, Protocol, Request};
-use postman_core::vars::VarScopes;
-use postman_runner::data::{self, Row};
-use postman_runner::{RunConfig, RunEvent, RunHandle, RunResult, RunSummary};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tern_core::model::{Collection, Item, Protocol, Request};
+use tern_core::vars::VarScopes;
+use tern_runner::data::{self, Row};
+use tern_runner::{RunConfig, RunEvent, RunHandle, RunResult, RunSummary};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,7 +152,7 @@ impl RunnerWindow {
         self.filter = Filter::All;
         self.show_results = true;
         self.base = Some((scopes, state.workspace.active_environment));
-        self.handle = Some(postman_runner::start(state.rt.handle(), cfg, Arc::new(move || ctx.request_repaint())));
+        self.handle = Some(tern_runner::start(state.rt.handle(), cfg, Arc::new(move || ctx.request_repaint())));
     }
 }
 

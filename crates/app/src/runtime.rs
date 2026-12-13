@@ -12,7 +12,7 @@ impl Rt {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
-            .thread_name("postman-rust-io")
+            .thread_name("tern-io")
             .build()
             .expect("failed to start tokio runtime");
         Rt { runtime }

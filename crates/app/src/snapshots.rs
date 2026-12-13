@@ -1,17 +1,17 @@
 //! Headless screenshots of the main screens (wgpu offscreen rendering).
 //!
-//! Run with: `cargo test -p postman-rust snapshots -- --ignored --nocapture`
+//! Run with: `cargo test -p tern snapshots -- --ignored --nocapture`
 //! PNGs are written to `target/screenshots/`.
 
-use crate::app::PostmanApp;
+use crate::app::TernApp;
 use crate::dialogs::{Dialog, SettingsSection};
 use crate::exec::ExecOutput;
 use crate::session_ui::SessionState;
 use crate::tab::{RequestPane, ResponsePane};
 use egui_kittest::Harness;
-use postman_core::model::*;
-use postman_protocols::session::{Direction, Message, Payload, SessionEvent, channel, noop_waker};
 use std::path::PathBuf;
+use tern_core::model::*;
+use tern_protocols::session::{Direction, Message, Payload, SessionEvent, channel, noop_waker};
 
 fn out_dir() -> PathBuf {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshots");
@@ -19,7 +19,7 @@ fn out_dir() -> PathBuf {
     d
 }
 
-fn harness(dark: bool, tmp: &std::path::Path) -> Harness<'static, PostmanApp> {
+fn harness(dark: bool, tmp: &std::path::Path) -> Harness<'static, TernApp> {
     let settings = serde_json::json!({
         "workspace_path": tmp.join("ws"),
         "theme": if dark { "dark" } else { "light" },
@@ -28,16 +28,16 @@ fn harness(dark: bool, tmp: &std::path::Path) -> Harness<'static, PostmanApp> {
     let path = tmp.join(if dark { "settings-dark.json" } else { "settings-light.json" });
     std::fs::write(&path, settings.to_string()).unwrap();
     // SAFETY: the snapshot test runs single-threaded before any other thread reads the variable.
-    unsafe { std::env::set_var("POSTMAN_RUST_SETTINGS", &path) };
+    unsafe { std::env::set_var("TERN_SETTINGS", &path) };
     Harness::builder()
         .with_size([1400.0, 880.0])
         .with_pixels_per_point(1.0)
         .with_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light })
         .wgpu()
-        .build_eframe(|cc| PostmanApp::new(cc))
+        .build_eframe(|cc| TernApp::new(cc))
 }
 
-fn shot(h: &mut Harness<'static, PostmanApp>, name: &str) {
+fn shot(h: &mut Harness<'static, TernApp>, name: &str) {
     h.run_steps(6);
     let img = h.render().expect("render");
     let p = out_dir().join(format!("{name}.png"));
@@ -46,10 +46,10 @@ fn shot(h: &mut Harness<'static, PostmanApp>, name: &str) {
 }
 
 fn fake_response() -> ExecOutput {
-    use postman_protocols::http::{HttpResponse, ResponseCookie};
+    use tern_protocols::http::{HttpResponse, ResponseCookie};
     let body = serde_json::to_vec_pretty(&serde_json::json!({
         "args": {"hello": "world"},
-        "headers": {"Accept": "*/*", "Host": "httpbin.org", "User-Agent": "PostmanRust/0.1.0"},
+        "headers": {"Accept": "*/*", "Host": "httpbin.org", "User-Agent": "Tern/0.1.0"},
         "origin": "203.0.113.7",
         "url": "https://httpbin.org/get?hello=world"
     }))
@@ -80,8 +80,8 @@ fn fake_response() -> ExecOutput {
             elapsed: std::time::Duration::from_millis(234),
         }),
         tests: vec![
-            postman_script::TestResult { name: "Status is 200".into(), passed: true, error: None },
-            postman_script::TestResult {
+            tern_script::TestResult { name: "Status is 200".into(), passed: true, error: None },
+            tern_script::TestResult {
                 name: "Echoes the param".into(),
                 passed: false,
                 error: Some("expected 'world' to equal 'earth'".into()),
@@ -94,7 +94,7 @@ fn fake_response() -> ExecOutput {
     }
 }
 
-fn first_request(h: &Harness<'static, PostmanApp>, protocol: Protocol) -> (uuid::Uuid, uuid::Uuid) {
+fn first_request(h: &Harness<'static, TernApp>, protocol: Protocol) -> (uuid::Uuid, uuid::Uuid) {
     let st = &h.state().state;
     for c in &st.workspace.collections {
         for (r, _) in c.requests() {
@@ -196,7 +196,7 @@ fn scenes(dark: bool) {
         let mut d = Dialog::settings(st);
         if let Dialog::Settings { section, settings, .. } = &mut d {
             *section = SettingsSection::Proxy;
-            settings.proxy.mode = postman_core::settings::ProxyMode::Custom;
+            settings.proxy.mode = tern_core::settings::ProxyMode::Custom;
             settings.proxy.host = "proxy.corp.local".into();
         }
         st.dialog = Some(d);

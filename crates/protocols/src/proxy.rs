@@ -6,9 +6,9 @@
 
 use crate::error::{ErrorKind, ProtocolError, chain, classify};
 use base64::Engine as _;
-use postman_core::settings::{ProxyKind, ProxyMode, ProxySettings};
 use std::net::IpAddr;
 use std::time::Duration;
+use tern_core::settings::{ProxyKind, ProxyMode, ProxySettings};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 

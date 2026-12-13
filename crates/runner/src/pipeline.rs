@@ -1,18 +1,18 @@
 //! Single request pipeline: pre-request scripts → resolve → send → test scripts.
 
 use chrono::{DateTime, Local};
-use postman_core::model::{Collection, Request, RequestKind};
-use postman_core::resolve::{
+use std::time::Duration;
+use tern_core::model::{Collection, Request, RequestKind};
+use tern_core::resolve::{
     ResolvedBody, ResolvedHttpRequest, effective_auth, resolve_graphql, resolve_http, scripts_chain,
 };
-use postman_core::vars::VarScopes;
-use postman_protocols::http::{HttpClient, HttpResponse, execute as http_execute};
-use postman_protocols::{ErrorKind, ProtocolError};
-use postman_script::{
+use tern_core::vars::VarScopes;
+use tern_protocols::http::{HttpClient, HttpResponse, execute as http_execute};
+use tern_protocols::{ErrorKind, ProtocolError};
+use tern_script::{
     ConsoleLevel, ConsoleLine, NextRequest, ScriptContext, ScriptEvent, ScriptRequest, ScriptResponse, ScriptScopes,
     TestResult, run_script,
 };
-use std::time::Duration;
 
 #[derive(Clone)]
 pub struct PipelineInput {
@@ -79,11 +79,11 @@ fn to_script_response(r: &HttpResponse) -> ScriptResponse {
     }
 }
 
-async fn run_blocking(code: String, ctx: ScriptContext, timeout: Duration) -> postman_script::ScriptOutcome {
+async fn run_blocking(code: String, ctx: ScriptContext, timeout: Duration) -> tern_script::ScriptOutcome {
     let fallback = ctx.clone();
     match tokio::task::spawn_blocking(move || run_script(&code, &ctx, timeout)).await {
         Ok(o) => o,
-        Err(e) => postman_script::ScriptOutcome {
+        Err(e) => tern_script::ScriptOutcome {
             scopes: fallback.scopes,
             request: fallback.request,
             error: Some(format!("script task failed: {e}")),
@@ -218,11 +218,11 @@ pub fn diff(
 }
 
 /// Apply a diff to a variable list (keeps flags/order, appends new keys).
-pub fn apply_diff(vars: &mut Vec<postman_core::model::Variable>, changes: &[(String, Option<String>)]) {
+pub fn apply_diff(vars: &mut Vec<tern_core::model::Variable>, changes: &[(String, Option<String>)]) {
     for (k, v) in changes {
         match v {
-            Some(v) => postman_core::model::set_var(vars, k, v),
-            None => postman_core::model::unset_var(vars, k),
+            Some(v) => tern_core::model::set_var(vars, k, v),
+            None => tern_core::model::unset_var(vars, k),
         }
     }
 }

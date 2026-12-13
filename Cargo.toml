@@ -8,10 +8,10 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-postman-core = { path = "crates/core" }
-postman-protocols = { path = "crates/protocols" }
-postman-script = { path = "crates/script" }
-postman-runner = { path = "crates/runner" }
+tern-core = { path = "crates/core" }
+tern-protocols = { path = "crates/protocols" }
+tern-script = { path = "crates/script" }
+tern-runner = { path = "crates/runner" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

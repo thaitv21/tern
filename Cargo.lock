@@ -3493,113 +3493,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "postman-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "directories",
- "indexmap",
- "percent-encoding",
- "rand 0.9.5",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "shell-words",
- "tempfile",
- "thiserror 2.0.21",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "postman-protocols"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "cookie_store",
- "futures-util",
- "http",
- "mime_guess",
- "postman-core",
- "prost",
- "prost-reflect",
- "protox",
- "reqwest",
- "reqwest_cookie_store",
- "rumqttc",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tokio-tungstenite",
- "tonic",
- "tonic-health",
- "tonic-prost",
- "tonic-reflection",
- "url",
- "uuid",
- "wiremock",
-]
-
-[[package]]
-name = "postman-runner"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "csv",
- "indexmap",
- "postman-core",
- "postman-protocols",
- "postman-script",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
- "wiremock",
-]
-
-[[package]]
-name = "postman-rust"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "bytes",
- "chrono",
- "eframe",
- "egui",
- "egui_extras",
- "egui_kittest",
- "indexmap",
- "postman-core",
- "postman-protocols",
- "postman-runner",
- "postman-script",
- "rfd",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "postman-script"
-version = "0.1.0"
-dependencies = [
- "indexmap",
- "rquickjs",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4799,6 +4692,113 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "tern"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "bytes",
+ "chrono",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "egui_kittest",
+ "indexmap",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tern-core",
+ "tern-protocols",
+ "tern-runner",
+ "tern-script",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "tern-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "directories",
+ "indexmap",
+ "percent-encoding",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "shell-words",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "tern-protocols"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "cookie_store",
+ "futures-util",
+ "http",
+ "mime_guess",
+ "prost",
+ "prost-reflect",
+ "protox",
+ "reqwest",
+ "reqwest_cookie_store",
+ "rumqttc",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tern-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-tungstenite",
+ "tonic",
+ "tonic-health",
+ "tonic-prost",
+ "tonic-reflection",
+ "url",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "tern-runner"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "csv",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tern-core",
+ "tern-protocols",
+ "tern-script",
+ "tokio",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "tern-script"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "rquickjs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

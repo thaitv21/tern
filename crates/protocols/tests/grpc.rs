@@ -3,9 +3,9 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use postman_protocols::ErrorKind;
-use postman_protocols::grpc::{self, GrpcSchema, GrpcTarget};
-use postman_protocols::session::{Direction, OutMessage, Payload, SessionCommand, SessionEvent, noop_waker};
+use tern_protocols::ErrorKind;
+use tern_protocols::grpc::{self, GrpcSchema, GrpcTarget};
+use tern_protocols::session::{Direction, OutMessage, Payload, SessionCommand, SessionEvent, noop_waker};
 use tokio::time::timeout;
 use tonic_health::ServingStatus;
 

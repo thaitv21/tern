@@ -1,4 +1,7 @@
-# Postman-Rust
+# Tern
+
+<img src="docs/logo.png" width="96" alt="Tern logo">
+
 
 A lightweight, native API client written in Rust with [egui](https://github.com/emilk/egui).
 One small binary, instant start-up, no Electron.
@@ -43,13 +46,13 @@ Postman-style workflow:
 Requires Rust 1.85+ (edition 2024) and a C compiler (for QuickJS and aws-lc).
 
 ```bash
-cargo run --release -p postman-rust
+cargo run --release -p tern
 ```
 
-The release binary is `target/release/postman-rust`. On macOS you can wrap it in an app bundle:
+The release binary is `target/release/tern`. On macOS you can wrap it in an app bundle:
 
 ```bash
-./scripts/bundle-macos.sh   # creates target/release/Postman-Rust.app
+./scripts/bundle-macos.sh   # creates target/release/Tern.app
 ```
 
 ## Keyboard shortcuts
@@ -65,14 +68,14 @@ The release binary is `target/release/postman-rust`. On macOS you can wrap it in
 ## Where data lives
 
 ```
-~/PostmanRust/                     workspace (change it in Settings)
+~/Tern/                     workspace (change it in Settings)
   workspace.json  globals.json
   environments/<name>.env.json
   collections/<collection>/_collection.json, <folder>/_folder.json, <request>.req.json
   .local/                          history, cookies, secret values (git-ignored)
 ```
 
-Settings are stored in the OS config directory (`~/Library/Application Support/dev.postman-rust.PostmanRust`
+Settings are stored in the OS config directory (`~/Library/Application Support/dev.tern.Tern`
 on macOS).
 
 ## Architecture
@@ -83,7 +86,7 @@ crates/
   protocols/  HTTP, GraphQL, WebSocket, SSE, Socket.IO, MQTT, TCP/UDP, gRPC (+ session interface)
   script/     QuickJS sandbox and the pm.* API
   runner/     request pipeline (scripts → send → tests) and the Collection Runner
-  app/        eframe/egui desktop UI (binary: postman-rust)
+  app/        eframe/egui desktop UI (binary: tern)
 ```
 
 The UI thread never blocks: network work runs on a background tokio runtime and results flow back through
@@ -98,7 +101,7 @@ cargo test --workspace
 Headless screenshots of the main screens (wgpu, no display needed) are written to `target/screenshots/`:
 
 ```bash
-cargo test -p postman-rust snapshots -- --ignored
+cargo test -p tern snapshots -- --ignored
 ```
 
 Protocol tests run against local servers started inside the tests (wiremock, WebSocket/Socket.IO fakes,

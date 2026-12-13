@@ -9,7 +9,7 @@ use crate::tab::TabSource;
 use crate::theme::{self, Palette, pal};
 use chrono::{Datelike, Local};
 use egui::{Align, Color32, Id, Layout, Popup, Rect, Response, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
-use postman_core::model::*;
+use tern_core::model::*;
 use uuid::Uuid;
 
 const ROW_H: f32 = 28.0;

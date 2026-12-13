@@ -3,17 +3,17 @@
 
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
-use postman_core::settings::{ProxyKind, ProxyMode, ProxySettings};
-use postman_protocols::proxy::{self, ProxyEndpoint, env_proxy_with, no_proxy_matches, parse_proxy_url};
-use postman_protocols::session::{
-    Direction, Message, OutMessage, Payload, SessionCommand, SessionEvent, SessionHandle, noop_waker,
-};
-use postman_protocols::socketio::{self, SocketIoConfig};
-use postman_protocols::ws::{self, WsConfig};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tern_core::settings::{ProxyKind, ProxyMode, ProxySettings};
+use tern_protocols::proxy::{self, ProxyEndpoint, env_proxy_with, no_proxy_matches, parse_proxy_url};
+use tern_protocols::session::{
+    Direction, Message, OutMessage, Payload, SessionCommand, SessionEvent, SessionHandle, noop_waker,
+};
+use tern_protocols::socketio::{self, SocketIoConfig};
+use tern_protocols::ws::{self, WsConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;

@@ -1,11 +1,11 @@
 [package]
-name = "postman-script"
+name = "tern-script"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "postman_script"
+name = "tern_script"
 
 [dependencies]
 serde.workspace = true

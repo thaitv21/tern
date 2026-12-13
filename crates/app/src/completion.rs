@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::text::{CCursor, CCursorRange};
 use egui::widgets::text_edit::TextEditState;
 use egui::{Align2, FontId, Key, Margin, Modifiers, Order, Rect, Sense, Stroke, Ui, vec2};
-use postman_core::vars::{DYNAMIC_VARS, VarScopes};
+use tern_core::vars::{DYNAMIC_VARS, VarScopes};
 
 use crate::highlight::{Lang, highlight};
 use crate::theme;

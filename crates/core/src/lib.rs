@@ -1,4 +1,4 @@
-//! Core of Postman-Rust: data model, variables, storage, import/export. No network, no UI.
+//! Core of Tern: data model, variables, storage, import/export. No network, no UI.
 
 pub mod codegen;
 pub mod curl;

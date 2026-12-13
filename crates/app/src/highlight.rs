@@ -2,7 +2,7 @@
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId};
-use postman_core::vars::{VarScopes, find_vars};
+use tern_core::vars::{VarScopes, find_vars};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lang {
@@ -14,8 +14,8 @@ pub enum Lang {
 }
 
 impl Lang {
-    pub fn from_raw(lang: postman_core::model::RawLang) -> Lang {
-        use postman_core::model::RawLang::*;
+    pub fn from_raw(lang: tern_core::model::RawLang) -> Lang {
+        use tern_core::model::RawLang::*;
         match lang {
             Json => Lang::Json,
             JavaScript => Lang::JavaScript,

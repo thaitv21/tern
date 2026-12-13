@@ -3,8 +3,8 @@
 //! Every UI module should take colors from [`pal`] instead of hard-coding them, so both themes work.
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Response, RichText, Sense, Stroke, TextStyle, Ui, vec2};
-use postman_core::model::RequestKind;
-use postman_core::settings::{Settings, Theme};
+use tern_core::model::RequestKind;
+use tern_core::settings::{Settings, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {

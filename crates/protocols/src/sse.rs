@@ -6,8 +6,8 @@ use crate::session::{
     Direction, Message, Payload, SessionCommand, SessionEvent, SessionHandle, SessionSide, Waker, channel,
 };
 use futures_util::StreamExt;
-use postman_core::resolve::ResolvedHttpRequest;
 use std::time::Duration;
+use tern_core::resolve::ResolvedHttpRequest;
 
 /// Maximum number of body bytes quoted in the error for a non-2xx response.
 const BODY_EXCERPT: usize = 500;

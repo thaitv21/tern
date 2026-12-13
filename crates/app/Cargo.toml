@@ -1,19 +1,19 @@
 [package]
-name = "postman-rust"
+name = "tern"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "A lightweight native API client (HTTP, GraphQL, WebSocket, SSE, Socket.IO, MQTT, TCP/UDP, gRPC)"
 
 [[bin]]
-name = "postman-rust"
+name = "tern"
 path = "src/main.rs"
 
 [dependencies]
-postman-core.workspace = true
-postman-protocols.workspace = true
-postman-runner.workspace = true
-postman-script.workspace = true
+tern-core.workspace = true
+tern-protocols.workspace = true
+tern-runner.workspace = true
+tern-script.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true

@@ -2,8 +2,8 @@
 
 use crate::error::{ErrorKind, ProtocolError};
 use crate::http::{HttpClient, HttpResponse, execute};
-use postman_core::resolve::{ResolvedBody, ResolvedHttpRequest};
 use serde_json::Value;
+use tern_core::resolve::{ResolvedBody, ResolvedHttpRequest};
 
 pub const INTROSPECTION_QUERY: &str = r#"query IntrospectionQuery {
   __schema {

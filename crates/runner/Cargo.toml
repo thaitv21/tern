@@ -1,16 +1,16 @@
 [package]
-name = "postman-runner"
+name = "tern-runner"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "postman_runner"
+name = "tern_runner"
 
 [dependencies]
-postman-core.workspace = true
-postman-protocols.workspace = true
-postman-script.workspace = true
+tern-core.workspace = true
+tern-protocols.workspace = true
+tern-script.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

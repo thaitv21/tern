@@ -1,14 +1,14 @@
 [package]
-name = "postman-protocols"
+name = "tern-protocols"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "postman_protocols"
+name = "tern_protocols"
 
 [dependencies]
-postman-core.workspace = true
+tern-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

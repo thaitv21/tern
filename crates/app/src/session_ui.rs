@@ -16,15 +16,15 @@ use egui::{
     Align, Align2, Color32, FontId, Id, Layout, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui,
     UiBuilder, pos2, vec2,
 };
-use postman_core::model::*;
-use postman_core::resolve::{ResolvedBody, ResolvedHttpRequest, effective_auth, resolve_target};
-use postman_core::vars::VarScopes;
-use postman_protocols::session::{
-    Direction, Message, OutMessage, Payload, SessionCommand, SessionEvent, SessionHandle, parse_hex,
-};
-use postman_protocols::{mqtt, raw, socketio, sse, ws};
 use std::sync::Arc;
 use std::time::SystemTime;
+use tern_core::model::*;
+use tern_core::resolve::{ResolvedBody, ResolvedHttpRequest, effective_auth, resolve_target};
+use tern_core::vars::VarScopes;
+use tern_protocols::session::{
+    Direction, Message, OutMessage, Payload, SessionCommand, SessionEvent, SessionHandle, parse_hex,
+};
+use tern_protocols::{mqtt, raw, socketio, sse, ws};
 
 const MAX_LOG: usize = 5000;
 /// Height of a collapsed message row.
@@ -140,7 +140,7 @@ pub fn poll_sessions(state: &mut AppState) {
     }
 }
 
-fn waker(state: &AppState) -> postman_protocols::session::Waker {
+fn waker(state: &AppState) -> tern_protocols::session::Waker {
     let ctx = state.ctx.clone();
     Arc::new(move || ctx.request_repaint())
 }

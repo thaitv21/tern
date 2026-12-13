@@ -4,15 +4,15 @@ use crate::session::{
     Direction, Message, OutMessage, Payload, SessionCommand, SessionEvent, SessionHandle, SessionSide, Waker, channel,
 };
 use crate::ws::rustls_config;
-use postman_core::MqttVersion;
 use rumqttc::{TlsConfiguration, Transport};
 use std::time::Duration;
+use tern_core::MqttVersion;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MqttConfig {
     /// `mqtt://host[:port]`, `mqtts://`, `tcp://`, `ssl://`, `ws://host[:port]/path`, `wss://...`.
     pub url: String,
-    /// Empty generates `postman-rust-<8 hex>`.
+    /// Empty generates `tern-<8 hex>`.
     pub client_id: String,
     pub version: MqttVersion,
     pub username: String,
@@ -75,12 +75,12 @@ pub fn parse_broker_url(url: &str) -> Result<BrokerTarget, String> {
     Ok(BrokerTarget { scheme, host, port, ws_url })
 }
 
-/// The configured client id, or a generated `postman-rust-<8 hex>` when empty.
+/// The configured client id, or a generated `tern-<8 hex>` when empty.
 pub fn effective_client_id(client_id: &str) -> String {
     let id = client_id.trim();
     if id.is_empty() {
         let hex = uuid::Uuid::new_v4().simple().to_string();
-        format!("postman-rust-{}", &hex[..8])
+        format!("tern-{}", &hex[..8])
     } else {
         id.to_string()
     }

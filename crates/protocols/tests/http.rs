@@ -1,7 +1,7 @@
-use postman_core::resolve::{ResolvedBody, ResolvedHttpRequest, ResolvedPart};
-use postman_core::settings::Settings;
-use postman_protocols::http::{HttpClient, execute, list_cookies, load_cookies, new_cookie_jar, save_cookies};
-use postman_protocols::{ErrorKind, graphql};
+use tern_core::resolve::{ResolvedBody, ResolvedHttpRequest, ResolvedPart};
+use tern_core::settings::Settings;
+use tern_protocols::http::{HttpClient, execute, list_cookies, load_cookies, new_cookie_jar, save_cookies};
+use tern_protocols::{ErrorKind, graphql};
 use wiremock::matchers::{body_string, body_string_contains, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

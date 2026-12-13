@@ -15,13 +15,13 @@ use crate::tab::RequestPane;
 use crate::theme::{self, pal};
 use crate::widgets::*;
 use egui::{Align, Align2, FontId, Layout, RichText, Sense, Ui, pos2, vec2};
-use postman_core::model::*;
-use postman_core::resolve::{effective_auth, resolve_target};
-use postman_protocols::ProtocolError;
-use postman_protocols::grpc::{GrpcResponse, GrpcSchema, GrpcTarget, MethodInfo, call, stream};
-use postman_protocols::session::{OutMessage, SessionCommand};
 use std::sync::Arc;
 use std::time::Duration;
+use tern_core::model::*;
+use tern_core::resolve::{effective_auth, resolve_target};
+use tern_protocols::ProtocolError;
+use tern_protocols::grpc::{GrpcResponse, GrpcSchema, GrpcTarget, MethodInfo, call, stream};
+use tern_protocols::session::{OutMessage, SessionCommand};
 
 /// Width of the Invoke / Cancel button.
 const ACTION_W: f32 = 112.0;

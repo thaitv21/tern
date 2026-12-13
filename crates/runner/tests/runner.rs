@@ -1,11 +1,11 @@
-use postman_core::model::*;
-use postman_core::settings::Settings;
-use postman_core::vars::VarScopes;
-use postman_protocols::http::{HttpClient, new_cookie_jar};
-use postman_runner::pipeline::{PipelineInput, execute};
-use postman_runner::{RunConfig, RunEvent, start};
 use std::sync::Arc;
 use std::time::Duration;
+use tern_core::model::*;
+use tern_core::settings::Settings;
+use tern_core::vars::VarScopes;
+use tern_protocols::http::{HttpClient, new_cookie_jar};
+use tern_runner::pipeline::{PipelineInput, execute};
+use tern_runner::{RunConfig, RunEvent, start};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -97,7 +97,7 @@ async fn pre_request_error_aborts_send() {
     assert!(out.result.is_err());
 }
 
-async fn collect(mut h: postman_runner::RunHandle) -> Vec<RunEvent> {
+async fn collect(mut h: tern_runner::RunHandle) -> Vec<RunEvent> {
     let mut events = vec![];
     while let Ok(Some(e)) = tokio::time::timeout(Duration::from_secs(20), h.next()).await {
         let done = matches!(e, RunEvent::Finished { .. });

@@ -1,19 +1,19 @@
 //! Realtime session tests against local servers (no internet, except the ignored MQTT test).
 
 use futures_util::{SinkExt, StreamExt};
-use postman_core::MqttVersion;
-use postman_core::resolve::{ResolvedBody, ResolvedHttpRequest};
-use postman_core::settings::Settings;
-use postman_protocols::http::{HttpClient, new_cookie_jar};
-use postman_protocols::mqtt::{self, MqttConfig, MqttScheme, effective_client_id, parse_broker_url};
-use postman_protocols::raw;
-use postman_protocols::session::{
+use std::time::Duration;
+use tern_core::MqttVersion;
+use tern_core::resolve::{ResolvedBody, ResolvedHttpRequest};
+use tern_core::settings::Settings;
+use tern_protocols::http::{HttpClient, new_cookie_jar};
+use tern_protocols::mqtt::{self, MqttConfig, MqttScheme, effective_client_id, parse_broker_url};
+use tern_protocols::raw;
+use tern_protocols::session::{
     Direction, Message, OutMessage, Payload, SessionCommand, SessionEvent, SessionHandle, noop_waker,
 };
-use postman_protocols::socketio::{self, SocketIoConfig};
-use postman_protocols::sse::{self, SseEvent, SseParser};
-use postman_protocols::ws::{self, WsConfig};
-use std::time::Duration;
+use tern_protocols::socketio::{self, SocketIoConfig};
+use tern_protocols::sse::{self, SseEvent, SseParser};
+use tern_protocols::ws::{self, WsConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::runtime::Handle;
@@ -407,8 +407,8 @@ fn mqtt_url_mapping() {
 #[test]
 fn mqtt_default_client_id() {
     let id = effective_client_id("  ");
-    assert!(id.starts_with("postman-rust-"), "{id}");
-    let suffix = &id["postman-rust-".len()..];
+    assert!(id.starts_with("tern-"), "{id}");
+    let suffix = &id["tern-".len()..];
     assert_eq!(suffix.len(), 8);
     assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()));
     assert_ne!(effective_client_id(""), effective_client_id(""));
@@ -438,7 +438,7 @@ async fn mqtt_connection_refused_closes() {
 }
 
 async fn mosquitto_round_trip(version: MqttVersion) {
-    let topic = format!("postman-rust/test/{}", uuid::Uuid::new_v4().simple());
+    let topic = format!("tern/test/{}", uuid::Uuid::new_v4().simple());
     let cfg = MqttConfig {
         url: "mqtt://test.mosquitto.org:1883".into(),
         client_id: String::new(),

@@ -6,9 +6,9 @@ use crate::theme::{self, pal};
 use crate::widgets::*;
 use egui::text::LayoutJob;
 use egui::{Align, Align2, FontId, Margin, Rect, RichText, Sense, Stroke, TextEdit, TextFormat, Ui, pos2, vec2};
-use postman_core::model::*;
-use postman_core::url_util::{params_from_url, path_var_names, path_vars_from_url, with_params};
-use postman_core::vars::VarScopes;
+use tern_core::model::*;
+use tern_core::url_util::{params_from_url, path_var_names, path_vars_from_url, with_params};
+use tern_core::vars::VarScopes;
 
 /// Things the editor asks the app to do (applied after drawing).
 ///
