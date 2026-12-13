@@ -1,6 +1,7 @@
 //! Reusable widgets: key/value tables, highlighted editors, auth editor, badges.
 
 use crate::highlight::{Lang, highlight};
+use crate::theme::icon;
 use crate::theme::{self, pal};
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Align2, Color32, FontId, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui, pos2, vec2};
@@ -343,7 +344,7 @@ pub(crate) fn row_delete(ui: &mut Ui, row_right: Rect, id: egui::Id) -> bool {
     let r = Rect::from_min_max(pos2(row_right.right() - DEL_W, row_right.top()), row_right.right_bottom());
     let resp = ui.interact(r, id, Sense::click());
     let color = if resp.hovered() { p.danger } else { p.text_muted };
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, "×", FontId::proportional(15.0), color);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::X, FontId::proportional(15.0), color);
     resp.on_hover_text("Delete").clicked()
 }
 
@@ -575,9 +576,11 @@ pub fn auth_editor(
             ui.add_space(4.0);
             theme::section_label(ui, "Auth Type");
             ui.add_space(2.0);
-            egui::ComboBox::from_id_salt("auth_type").selected_text(auth.label()).width(left_w - 24.0).show_ui(
-                ui,
-                |ui| {
+            egui::ComboBox::from_id_salt("auth_type")
+                .icon(crate::theme::combo_caret)
+                .selected_text(auth.label())
+                .width(left_w - 24.0)
+                .show_ui(ui, |ui| {
                     for opt in options {
                         let same = std::mem::discriminant(&opt) == std::mem::discriminant(auth);
                         if ui.selectable_label(same, opt.label()).clicked() && !same {
@@ -585,8 +588,7 @@ pub fn auth_editor(
                             changed = true;
                         }
                     }
-                },
-            );
+                });
             ui.add_space(8.0);
             ui.add(egui::Label::new(RichText::new(auth_help(auth)).size(12.0).color(p.text_muted)).wrap());
         });
@@ -642,14 +644,15 @@ pub fn auth_editor(
                             ApiKeyLocation::Header => "Header",
                             ApiKeyLocation::Query => "Query Params",
                         };
-                        egui::ComboBox::from_id_salt("apikey_loc").selected_text(text).width(field_w).show_ui(
-                            ui,
-                            |ui| {
+                        egui::ComboBox::from_id_salt("apikey_loc")
+                            .icon(crate::theme::combo_caret)
+                            .selected_text(text)
+                            .width(field_w)
+                            .show_ui(ui, |ui| {
                                 changed |= ui.selectable_value(location, ApiKeyLocation::Header, "Header").changed();
                                 changed |=
                                     ui.selectable_value(location, ApiKeyLocation::Query, "Query Params").changed();
-                            },
-                        );
+                            });
                         ui.end_row();
                     });
                 }

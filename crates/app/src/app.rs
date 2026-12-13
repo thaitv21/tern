@@ -5,6 +5,7 @@ use crate::dialogs::{self, Dialog};
 use crate::editor::{EditorAction, EditorCtx};
 use crate::state::{AppState, ConsoleKind, SidebarSection};
 use crate::tab::{PersistedUi, Tab};
+use crate::theme::icon;
 use crate::theme::{self, Palette, icon_button, kind_color, method_label, pal, rail_button, secondary_button};
 use egui::containers::menu::MenuButton;
 use egui::text::{LayoutJob, TextWrapping};
@@ -290,18 +291,18 @@ fn header(ui: &mut Ui, state: &mut AppState, search: &mut Search) {
     let right_start = ui
         .scope_builder(UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if icon_button(ui, "ℹ", "About").clicked() {
+            if icon_button(ui, icon::INFO, "About").clicked() {
                 state.dialog = Some(Dialog::About);
             }
-            if icon_button(ui, "⚙", &format!("Settings ({})", shortcut_hint(","))).clicked() {
+            if icon_button(ui, icon::GEAR_SIX, &format!("Settings ({})", shortcut_hint(","))).clicked() {
                 state.dialog = Some(Dialog::settings(state));
             }
-            if icon_button(ui, "🍪", "Cookies").clicked() {
+            if icon_button(ui, icon::COOKIE, "Cookies").clicked() {
                 state.dialog = Some(Dialog::Cookies { filter: String::new() });
             }
             let (icon, tip) = match state.settings.theme {
-                Theme::Dark => ("☀", "Switch to light theme"),
-                Theme::Light => ("🌙", "Switch to dark theme"),
+                Theme::Dark => (icon::SUN, "Switch to light theme"),
+                Theme::Light => (icon::MOON, "Switch to dark theme"),
             };
             if icon_button(ui, icon, tip).clicked() {
                 toggle_theme(state);
@@ -328,7 +329,7 @@ fn header(ui: &mut Ui, state: &mut AppState, search: &mut Search) {
 fn workspace_menu(ui: &mut Ui, state: &mut AppState) {
     let p = pal(ui);
     let name: String = state.workspace.name.chars().take(32).collect();
-    let button = egui::Button::new(RichText::new(format!("{name}  ▾")).color(p.text)).frame_when_inactive(false);
+    let button = egui::Button::new(RichText::new(format!("{name}  \u{E136}")).color(p.text)).frame_when_inactive(false);
     MenuButton::from_button(button).ui(ui, |ui| {
         ui.label(RichText::new(state.workspace.root.display().to_string()).size(11.5).color(p.text_muted));
         ui.separator();
@@ -413,7 +414,7 @@ fn search_box(ui: &mut Ui, state: &mut AppState, search: &mut Search, width: f32
         });
     }
 
-    let hint = format!("🔍  Search requests  ({})", shortcut_hint("K"));
+    let hint = format!("\u{E30C}  Search requests  ({})", shortcut_hint("K"));
     let edit = egui::TextEdit::singleline(&mut search.query)
         .align(egui::Align2::LEFT_CENTER)
         .id(id)
@@ -527,9 +528,9 @@ fn search_box(ui: &mut Ui, state: &mut AppState, search: &mut Search, width: f32
 fn rail(ui: &mut Ui, state: &mut AppState) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let sections = [
-        (SidebarSection::Collections, "📚", "Collections"),
-        (SidebarSection::Environments, "🌐", "Environments"),
-        (SidebarSection::History, "🕘", "History"),
+        (SidebarSection::Collections, icon::STACK, "Collections"),
+        (SidebarSection::Environments, icon::GLOBE_SIMPLE, "Environments"),
+        (SidebarSection::History, icon::CLOCK_COUNTER_CLOCKWISE, "History"),
     ];
     for (section, icon, label) in sections {
         let selected = state.sidebar.section == section && !state.sidebar_collapsed;
@@ -544,7 +545,7 @@ fn rail(ui: &mut Ui, state: &mut AppState) {
     }
     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
         let running = state.runner.as_ref().is_some_and(|r| r.is_running());
-        if rail_button(ui, "▶", "Runner", running).on_hover_text("Collection Runner").clicked() {
+        if rail_button(ui, icon::PLAY, "Runner", running).on_hover_text("Collection Runner").clicked() {
             open_runner(state);
         }
     });
@@ -567,11 +568,11 @@ fn status_bar(ui: &mut Ui, state: &mut AppState) {
         if status_toggle(ui, &label, state.show_console).clicked() {
             state.show_console = !state.show_console;
         }
-        if status_toggle(ui, "🍪 Cookies", false).clicked() {
+        if status_toggle(ui, "\u{E6CA} Cookies", false).clicked() {
             state.dialog = Some(Dialog::Cookies { filter: String::new() });
         }
         let open = state.runner.is_some();
-        if status_toggle(ui, "▶ Runner", open).clicked() {
+        if status_toggle(ui, "\u{E3D0} Runner", open).clicked() {
             // Dropping the runner cancels its run, so only close an idle one.
             if state.runner.as_ref().is_some_and(|r| !r.is_running()) {
                 state.runner = None;
@@ -608,7 +609,7 @@ fn console_panel(ui: &mut Ui, state: &mut AppState) {
         ui.label(RichText::new("Console").strong().color(p.text));
         ui.label(RichText::new(format!("{}", state.console.len())).size(11.5).color(p.text_faint));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(ui, "×", "Close console").clicked() {
+            if icon_button(ui, icon::X, "Close console").clicked() {
                 state.show_console = false;
             }
             if ui.add(secondary_button(ui, "Clear")).clicked() {
@@ -618,7 +619,7 @@ fn console_panel(ui: &mut Ui, state: &mut AppState) {
                 [220.0, 24.0],
                 egui::TextEdit::singleline(&mut state.console_filter)
                     .align(egui::Align2::LEFT_CENTER)
-                    .hint_text("🔍 Filter messages"),
+                    .hint_text("\u{E30C} Filter messages"),
             );
         });
     });
@@ -749,7 +750,7 @@ fn tab_widget(ui: &mut Ui, i: usize, tab: &Tab, active: bool, ev: &mut TabEvents
         painter.text(
             close_rect.center(),
             Align2::CENTER_CENTER,
-            "×",
+            icon::X,
             FontId::proportional(14.0),
             if in_close { p.text } else { p.text_muted },
         );
@@ -802,27 +803,29 @@ fn tab_bar(ui: &mut Ui, state: &mut AppState, last_active: &mut Option<usize>) {
     row_ui.add_space(8.0);
     env_selectors(&mut row_ui, state);
     row_ui.add_space(4.0);
-    MenuButton::from_button(egui::Button::new(RichText::new("▾").color(p.text_muted)).frame_when_inactive(false))
-        .ui(&mut row_ui, |ui| {
-            if state.tabs.is_empty() {
-                ui.label(RichText::new("No open tabs").color(p.text_muted));
+    MenuButton::from_button(
+        egui::Button::new(RichText::new(icon::CARET_DOWN).color(p.text_muted)).frame_when_inactive(false),
+    )
+    .ui(&mut row_ui, |ui| {
+        if state.tabs.is_empty() {
+            ui.label(RichText::new("No open tabs").color(p.text_muted));
+        }
+        for (i, t) in state.tabs.iter().enumerate() {
+            let resp = ui
+                .horizontal(|ui| {
+                    method_label(ui, &t.draft.kind, 40.0);
+                    let name: String = t.title().chars().take(48).collect();
+                    ui.add(egui::Button::selectable(i == state.active, name).frame_when_inactive(false))
+                })
+                .inner;
+            if resp.clicked() {
+                ev.select = Some(i);
+                ui.close();
             }
-            for (i, t) in state.tabs.iter().enumerate() {
-                let resp = ui
-                    .horizontal(|ui| {
-                        method_label(ui, &t.draft.kind, 40.0);
-                        let name: String = t.title().chars().take(48).collect();
-                        ui.add(egui::Button::selectable(i == state.active, name).frame_when_inactive(false))
-                    })
-                    .inner;
-                if resp.clicked() {
-                    ev.select = Some(i);
-                    ui.close();
-                }
-            }
-        })
-        .0
-        .on_hover_text("Open tabs");
+        }
+    })
+    .0
+    .on_hover_text("Open tabs");
 
     row_ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -890,7 +893,7 @@ fn tab_bar(ui: &mut Ui, state: &mut AppState, last_active: &mut Option<usize>) {
 fn env_selectors(ui: &mut Ui, state: &mut AppState) {
     let p = pal(ui);
     ui.spacing_mut().item_spacing.x = 6.0;
-    let peek = icon_button(ui, "👁", "Variables quick look");
+    let peek = icon_button(ui, icon::EYE, "Variables quick look");
     if peek.clicked() {
         state.show_var_peek = !state.show_var_peek;
     }
@@ -899,6 +902,7 @@ fn env_selectors(ui: &mut Ui, state: &mut AppState) {
     let active_name = state.workspace.active_env().map(|e| RichText::new(e.name.clone()).color(p.text));
     let mut selected = state.workspace.active_environment;
     egui::ComboBox::from_id_salt("shell_env_select")
+        .icon(crate::theme::combo_caret)
         .selected_text(active_name.unwrap_or_else(|| none_text("No environment")))
         .width(160.0)
         .truncate()
@@ -924,9 +928,10 @@ fn env_selectors(ui: &mut Ui, state: &mut AppState) {
         let text = state
             .workspace
             .active_collection_env(cid)
-            .map(|e| RichText::new(format!("📚 {}", e.name)).color(p.text))
-            .unwrap_or_else(|| none_text("📚 No collection env"));
+            .map(|e| RichText::new(format!("\u{E466} {}", e.name)).color(p.text))
+            .unwrap_or_else(|| none_text("\u{E466} No collection env"));
         egui::ComboBox::from_id_salt("shell_coll_env_select")
+            .icon(crate::theme::combo_caret)
             .selected_text(text)
             .width(160.0)
             .truncate()
@@ -958,7 +963,7 @@ fn env_selectors(ui: &mut Ui, state: &mut AppState) {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Variables in scope").strong().color(p.text));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icon_button(ui, "×", "Close").clicked() {
+                            if icon_button(ui, icon::X, "Close").clicked() {
                                 state.show_var_peek = false;
                             }
                         });

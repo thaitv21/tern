@@ -8,6 +8,7 @@ use crate::editor::{EditorAction, EditorCtx, header_row};
 use crate::highlight::{Lang, highlight, pretty_json};
 use crate::state::AppState;
 use crate::tab::RequestPane;
+use crate::theme::icon;
 use crate::theme::{self, Palette, pal};
 use crate::widgets::*;
 use chrono::{DateTime, Local};
@@ -690,14 +691,15 @@ fn editor_panes(
                         LineEnding::Lf => "\\n (LF)",
                         LineEnding::CrLf => "\\r\\n (CRLF)",
                     };
-                    egui::ComboBox::from_id_salt("raw_eol").selected_text(label(ending)).width(100.0).show_ui(
-                        ui,
-                        |ui| {
+                    egui::ComboBox::from_id_salt("raw_eol")
+                        .icon(crate::theme::combo_caret)
+                        .selected_text(label(ending))
+                        .width(100.0)
+                        .show_ui(ui, |ui| {
                             for e in [LineEnding::None, LineEnding::Lf, LineEnding::CrLf] {
                                 ui.selectable_value(&mut ending, e, label(e));
                             }
-                        },
-                    );
+                        });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(4.0);
@@ -736,11 +738,15 @@ fn ws_message_pane(
         ui.allocate_ui_with_layout(vec2(full_w - side_w - gap, h), Layout::top_down(Align::Min), |ui| {
             composer(ui, "ws_msg", &mut w.message, lang, Some(scopes), hint_text, h, |ui| {
                 let mut fmt = view.ws_format;
-                egui::ComboBox::from_id_salt("ws_fmt").selected_text(fmt.label()).width(104.0).show_ui(ui, |ui| {
-                    for f in [WsFormat::Text, WsFormat::Json, WsFormat::Binary] {
-                        ui.selectable_value(&mut fmt, f, f.label());
-                    }
-                });
+                egui::ComboBox::from_id_salt("ws_fmt")
+                    .icon(crate::theme::combo_caret)
+                    .selected_text(fmt.label())
+                    .width(104.0)
+                    .show_ui(ui, |ui| {
+                        for f in [WsFormat::Text, WsFormat::Json, WsFormat::Binary] {
+                            ui.selectable_value(&mut fmt, f, f.label());
+                        }
+                    });
                 view.ws_format = fmt;
                 beautify = link_button(ui, "Beautify", fmt != WsFormat::Binary).clicked();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -811,7 +817,7 @@ fn saved_messages_panel(ui: &mut Ui, w: &mut WsRequest, height: f32) {
                     ui.painter().text(
                         close_rect.center(),
                         Align2::CENTER_CENTER,
-                        "×",
+                        icon::X,
                         FontId::proportional(14.0),
                         color,
                     );
@@ -928,11 +934,15 @@ fn subscriptions_table(
 }
 
 fn qos_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, qos: &mut u8) {
-    egui::ComboBox::from_id_salt(id).selected_text(format!("QoS {qos}")).width(66.0).show_ui(ui, |ui| {
-        for q in 0..=2u8 {
-            ui.selectable_value(qos, q, format!("QoS {q}"));
-        }
-    });
+    egui::ComboBox::from_id_salt(id)
+        .icon(crate::theme::combo_caret)
+        .selected_text(format!("QoS {qos}"))
+        .width(66.0)
+        .show_ui(ui, |ui| {
+            for q in 0..=2u8 {
+                ui.selectable_value(qos, q, format!("QoS {q}"));
+            }
+        });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1087,9 +1097,9 @@ fn wrapped_rows(text: &str, cols: usize) -> usize {
 fn direction_icon(m: &Message, p: &Palette) -> (&'static str, Color32) {
     let is_err = m.meta.iter().any(|(k, _)| k == "error");
     match m.direction {
-        Direction::Out => ("↑", p.accent),
-        Direction::In => ("↓", p.success),
-        Direction::System if is_err => ("!", p.danger),
+        Direction::Out => (icon::ARROW_UP_RIGHT, p.accent),
+        Direction::In => (icon::ARROW_DOWN_LEFT, p.success),
+        Direction::System if is_err => (icon::WARNING_CIRCLE, p.danger),
         Direction::System => ("•", p.text_muted),
     }
 }
@@ -1343,7 +1353,7 @@ fn search_field(ui: &mut Ui, text: &mut String, width: f32) {
             [width, 24.0],
             TextEdit::singleline(text)
                 .align(egui::Align2::LEFT_CENTER)
-                .hint_text("🔍 Search")
+                .hint_text("\u{E30C} Search")
                 .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 4))),
         );
     });
@@ -1519,6 +1529,6 @@ pub(crate) fn delete_button(ui: &mut Ui) -> bool {
     let p = pal(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
     let color = if resp.hovered() { p.danger } else { p.text_muted };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "×", FontId::proportional(14.0), color);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon::X, FontId::proportional(14.0), color);
     resp.on_hover_text("Delete").clicked()
 }

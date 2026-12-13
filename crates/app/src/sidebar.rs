@@ -6,6 +6,7 @@
 use crate::dialogs::Dialog;
 use crate::state::{AppState, SidebarSection, SidebarState};
 use crate::tab::TabSource;
+use crate::theme::icon;
 use crate::theme::{self, Palette, pal};
 use chrono::{Datelike, Local};
 use egui::{Align, Color32, Id, Layout, Popup, Rect, Response, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
@@ -122,9 +123,9 @@ fn header(ui: &mut Ui, section: SidebarSection, actions: &mut Actions) {
 
 fn search_field(ui: &mut Ui, filter: &mut String, section: SidebarSection) {
     let hint = match section {
-        SidebarSection::Collections => "🔍  Search collections",
-        SidebarSection::Environments => "🔍  Search environments",
-        SidebarSection::History => "🔍  Search history",
+        SidebarSection::Collections => "\u{E30C}  Search collections",
+        SidebarSection::Environments => "\u{E30C}  Search environments",
+        SidebarSection::History => "\u{E30C}  Search history",
     };
     let w = ui.available_width();
     ui.add_sized(
@@ -256,7 +257,7 @@ fn row<R>(
         if show_dots {
             let r = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(26.0, 24.0));
             let mut c = ui.new_child(UiBuilder::new().max_rect(r).id_salt(spec.id.with("dots")));
-            let b = theme::icon_button(&mut c, "⋯", "More actions");
+            let b = theme::icon_button(&mut c, icon::DOTS_THREE, "More actions");
             Popup::menu(&b).id(dots_popup).show(|ui| {
                 ui.set_min_width(200.0);
                 menu(ui, actions)
@@ -430,8 +431,8 @@ fn collection_node(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, tree: 
         actions,
         RowSpec { id: Id::unique(("sidebar-col", c.id)), indent: 0.0, selected: false },
         |ui, actions| {
-            glyph(ui, if open { "▾" } else { "▸" }, p.text_muted, 10.0, 12.0);
-            glyph(ui, "📚", p.text_muted, 16.0, 13.0);
+            glyph(ui, if open { icon::CARET_DOWN } else { icon::CARET_RIGHT }, p.text_muted, 10.0, 12.0);
+            glyph(ui, icon::STACK, p.text_muted, 16.0, 13.0);
             if rename_in_place(ui, c.id, side, actions) {
                 return true;
             }
@@ -503,12 +504,12 @@ fn collection_menu(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, action
         ui.set_min_width(180.0);
         for e in &c.environments {
             let active = env_active == Some(e.id);
-            let label = if active { format!("✔  {}", e.name) } else { format!("     {}", e.name) };
+            let label = if active { format!("\u{E182}  {}", e.name) } else { format!("     {}", e.name) };
             if menu_item(ui, &label) {
                 actions.push(SideAction::SetCollectionEnv(c.id, Some(e.id)));
             }
         }
-        let none = if env_active.is_none() { "✔  No environment" } else { "     No environment" };
+        let none = if env_active.is_none() { "\u{E182}  No environment" } else { "     No environment" };
         if ui.button(RichText::new(none).color(p.text_muted)).clicked() {
             actions.push(SideAction::SetCollectionEnv(c.id, None));
             ui.close();
@@ -623,8 +624,8 @@ fn item_node(
                 actions,
                 RowSpec { id: Id::unique(("sidebar-folder", fd.id)), indent, selected: false },
                 |ui, actions| {
-                    glyph(ui, if open { "▾" } else { "▸" }, p.text_muted, 10.0, 12.0);
-                    glyph(ui, "🗀", p.text_muted, 16.0, 13.0);
+                    glyph(ui, if open { icon::CARET_DOWN } else { icon::CARET_RIGHT }, p.text_muted, 10.0, 12.0);
+                    glyph(ui, icon::FOLDER_SIMPLE, p.text_muted, 16.0, 13.0);
                     if rename_in_place(ui, fd.id, side, actions) {
                         return true;
                     }
@@ -664,7 +665,7 @@ fn item_node(
 // Environments
 
 fn check_mark(ui: &mut Ui, p: &Palette, active: bool) {
-    glyph(ui, if active { "✔" } else { "" }, p.success, 14.0, 12.0);
+    glyph(ui, if active { icon::CHECK } else { "" }, p.success, 14.0, 12.0);
 }
 
 fn environments(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
@@ -682,7 +683,7 @@ fn environments(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
             actions,
             RowSpec { id: Id::unique("sidebar-globals"), indent: 0.0, selected: false },
             |ui, _| {
-                glyph(ui, "🌐", p.text_muted, 16.0, 13.0);
+                glyph(ui, icon::GLOBE_SIMPLE, p.text_muted, 16.0, 13.0);
                 name_label(ui, RichText::new("Globals").color(p.text));
             },
             None,
@@ -776,7 +777,7 @@ fn environments(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
                 actions,
                 RowSpec { id: Id::unique(("sidebar-env-col", cid)), indent: 0.0, selected: false },
                 |ui, _| {
-                    glyph(ui, "📚", p.text_muted, 16.0, 13.0);
+                    glyph(ui, icon::STACK, p.text_muted, 16.0, 13.0);
                     name_label(ui, RichText::new(&c.name).strong().color(p.text_muted));
                 },
                 Some(&mut |ui: &mut Ui, _hovered: bool, actions: &mut Actions| {

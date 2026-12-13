@@ -3,6 +3,8 @@
 //! Every UI module should take colors from [`pal`] instead of hard-coding them, so both themes work.
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Response, RichText, Sense, Stroke, TextStyle, Ui, vec2};
+/// Phosphor icon codepoints (regular weight), e.g. `icon::GEAR_SIX`.
+pub use egui_phosphor::regular as icon;
 use tern_core::model::RequestKind;
 use tern_core::settings::{Settings, Theme};
 
@@ -177,7 +179,23 @@ pub fn install_fonts(ctx: &egui::Context) {
             prop.push(m);
         }
     }
+    // Last, so the system fonts are already at the front.
+    install_phosphor(&mut fonts);
     ctx.set_fonts(fonts);
+}
+
+/// Phosphor icons live in the Private Use Area. The font goes right after the primary text font
+/// of each family: not first, because Phosphor maps `a`–`z` to empty ligature glyphs, and before
+/// the bundled emoji/icon fonts, which reuse some of the same PUA codepoints.
+fn install_phosphor(fonts: &mut egui::FontDefinitions) {
+    let data = egui::FontData::from_static(egui_phosphor::variants::bytes::regular::FONT)
+        // egui puts fallback fonts on the text baseline; nudge icons to sit centered next to text.
+        .tweak(egui::FontTweak { y_offset_factor: 0.1, ..Default::default() });
+    fonts.font_data.insert("phosphor".into(), std::sync::Arc::new(data));
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        let list = fonts.families.entry(family).or_default();
+        list.insert(1.min(list.len()), "phosphor".into());
+    }
 }
 
 fn visuals(p: &Palette) -> egui::Visuals {
@@ -447,4 +465,15 @@ pub fn chrome_frame(ui: &Ui) -> egui::Frame {
 pub fn boxed(ui: &Ui) -> egui::Frame {
     let p = pal(ui);
     egui::Frame::new().fill(p.input).stroke(Stroke::new(1.0, p.border)).corner_radius(4).inner_margin(Margin::same(0))
+}
+
+/// Phosphor caret for combo boxes, replacing egui's filled triangle (`ComboBox::icon`).
+pub fn combo_caret(ui: &Ui, rect: egui::Rect, visuals: &egui::style::WidgetVisuals, _open: bool) {
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon::CARET_DOWN,
+        FontId::proportional(rect.height().clamp(10.0, 14.0)),
+        visuals.fg_stroke.color,
+    );
 }

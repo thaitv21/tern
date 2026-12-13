@@ -3,6 +3,7 @@
 
 use crate::highlight::Lang;
 use crate::state::AppState;
+use crate::theme::icon;
 use crate::theme::{self, pal};
 use crate::widgets::{auth_editor, code_view};
 use egui::{
@@ -269,7 +270,7 @@ pub(crate) fn header(ui: &mut Ui, title: &str, subtitle: Option<&str>) -> bool {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).size(16.0).strong().color(p.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::icon_button(ui, "×", "Close").clicked() {
+            if theme::icon_button(ui, icon::X, "Close").clicked() {
                 close = true;
             }
         });
@@ -685,7 +686,7 @@ fn import_dialog(
                     UiBuilder::new().id_salt("drop_zone").max_rect(rect).layout(Layout::top_down(Align::Center)),
                 );
                 inner.add_space(44.0);
-                inner.label(RichText::new("🗀").size(30.0).color(p.text_faint));
+                inner.label(RichText::new(icon::FOLDER_SIMPLE).size(30.0).color(p.text_faint));
                 inner.add_space(4.0);
                 inner.label(
                     RichText::new(if hovering_files { "Drop to import" } else { "Drag and drop files here" })
@@ -823,14 +824,18 @@ fn save_as_dialog(
                 .and_then(|id| state.workspace.collection(id))
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| "Select a collection".into());
-            egui::ComboBox::from_id_salt("save_coll").selected_text(current).width(w).show_ui(ui, |ui| {
-                for c in &state.workspace.collections {
-                    if ui.selectable_label(*collection == Some(c.id), &c.name).clicked() {
-                        *collection = Some(c.id);
-                        *folder = None;
+            egui::ComboBox::from_id_salt("save_coll")
+                .icon(crate::theme::combo_caret)
+                .selected_text(current)
+                .width(w)
+                .show_ui(ui, |ui| {
+                    for c in &state.workspace.collections {
+                        if ui.selectable_label(*collection == Some(c.id), &c.name).clicked() {
+                            *collection = Some(c.id);
+                            *folder = None;
+                        }
                     }
-                }
-            });
+                });
         });
         field(ui, "Folder", |ui| {
             let mut opts = vec![];
@@ -841,16 +846,20 @@ fn save_as_dialog(
                 .and_then(|f| opts.iter().find(|(id, _)| *id == f))
                 .map(|(_, n)| n.trim().to_string())
                 .unwrap_or_else(|| "(collection root)".into());
-            egui::ComboBox::from_id_salt("save_folder").selected_text(current).width(w).show_ui(ui, |ui| {
-                if ui.selectable_label(folder.is_none(), "(collection root)").clicked() {
-                    *folder = None;
-                }
-                for (id, n) in &opts {
-                    if ui.selectable_label(*folder == Some(*id), n).clicked() {
-                        *folder = Some(*id);
+            egui::ComboBox::from_id_salt("save_folder")
+                .icon(crate::theme::combo_caret)
+                .selected_text(current)
+                .width(w)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(folder.is_none(), "(collection root)").clicked() {
+                        *folder = None;
                     }
-                }
-            });
+                    for (id, n) in &opts {
+                        if ui.selectable_label(*folder == Some(*id), n).clicked() {
+                            *folder = Some(*id);
+                        }
+                    }
+                });
         });
         field(ui, "Or create a new collection", |ui| {
             ui.horizontal(|ui| {
@@ -915,6 +924,7 @@ pub fn variables_table(ui: &mut Ui, id: &str, vars: &mut Vec<Variable>, show_sec
                         }
                         2 if !ghost => {
                             egui::ComboBox::from_id_salt("type")
+                                .icon(crate::theme::combo_caret)
                                 .selected_text(RichText::new(if v.secret { "secret" } else { "default" }).size(12.0))
                                 .width(92.0)
                                 .show_ui(ui, |ui| {
@@ -928,7 +938,7 @@ pub fn variables_table(ui: &mut Ui, id: &str, vars: &mut Vec<Variable>, show_sec
                         4 if !ghost
                             && hovered
                             && ui
-                                .add(egui::Button::new(RichText::new("×").color(p.text_muted)).frame(false))
+                                .add(egui::Button::new(RichText::new(icon::X).color(p.text_muted)).frame(false))
                                 .on_hover_text("Delete")
                                 .clicked() =>
                         {
@@ -987,7 +997,7 @@ fn env_dialog(
                         None => state.workspace.active_environment == id,
                     };
                     if active {
-                        ui.label(RichText::new("Active ✔").color(p.success));
+                        ui.label(RichText::new("Active \u{E182}").color(p.success));
                     } else if ui.add(theme::secondary_button(ui, "Set active")).clicked() {
                         match collection {
                             Some(cid) => state.set_collection_env(cid, id),
@@ -1275,7 +1285,7 @@ fn env_list(
             ui.push_id(id, |ui| {
                 grid_row(ui, &widths, false, |ui, c, _| match c {
                     0 if is_active => {
-                        ui.label(RichText::new("✔").color(p.success)).on_hover_text("Active");
+                        ui.label(RichText::new(icon::CHECK).color(p.success)).on_hover_text("Active");
                     }
                     1 => {
                         let t = RichText::new(name).color(p.text);
@@ -1482,14 +1492,15 @@ fn settings_proxy(ui: &mut Ui, s: &mut Settings) {
             ui.vertical(|ui| {
                 egui::Grid::new("proxy_grid").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
                     ui.label("Proxy type");
-                    egui::ComboBox::from_id_salt("proxy_kind").selected_text(proxy.kind.label()).width(120.0).show_ui(
-                        ui,
-                        |ui| {
+                    egui::ComboBox::from_id_salt("proxy_kind")
+                        .icon(crate::theme::combo_caret)
+                        .selected_text(proxy.kind.label())
+                        .width(120.0)
+                        .show_ui(ui, |ui| {
                             for k in ProxyKind::ALL {
                                 ui.selectable_value(&mut proxy.kind, k, k.label());
                             }
-                        },
-                    );
+                        });
                     ui.end_row();
                     ui.label("Proxy server");
                     ui.horizontal(|ui| {
@@ -1749,7 +1760,7 @@ fn cookies_dialog(ctx: &egui::Context, state: &mut AppState, filter: &mut String
         ui.horizontal(|ui| {
             ui.add_sized(
                 [260.0, 26.0],
-                TextEdit::singleline(filter).align(egui::Align2::LEFT_CENTER).hint_text("🔍 Filter domains"),
+                TextEdit::singleline(filter).align(egui::Align2::LEFT_CENTER).hint_text("\u{E30C} Filter domains"),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add_enabled(!cookies.is_empty(), danger_text_button(ui, "Clear all")).clicked() {
@@ -1859,7 +1870,10 @@ fn cookies_dialog(ctx: &egui::Context, state: &mut AppState, filter: &mut String
                                     }
                                     5 if hovered
                                         && ui
-                                            .add(egui::Button::new(RichText::new("×").color(p.text_muted)).frame(false))
+                                            .add(
+                                                egui::Button::new(RichText::new(icon::X).color(p.text_muted))
+                                                    .frame(false),
+                                            )
                                             .on_hover_text("Delete cookie")
                                             .clicked() =>
                                     {
@@ -1924,7 +1938,7 @@ fn code_dialog(ctx: &egui::Context, request: &ResolvedHttpRequest, target: &mut 
                         let now = ui.input(|i| i.time);
                         let copied_at: Option<f64> = ui.data(|d| d.get_temp(copied_id));
                         let recent = copied_at.is_some_and(|t| now - t < 1.5);
-                        let label = if recent { "✔ Copied" } else { "📋 Copy" };
+                        let label = if recent { "\u{E182} Copied" } else { "\u{E1CA} Copy" };
                         if ui.add(theme::secondary_button(ui, label)).clicked() {
                             ui.ctx().copy_text(code.clone());
                             ui.data_mut(|d| d.insert_temp(copied_id, now));

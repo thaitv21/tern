@@ -1,5 +1,6 @@
 //! Tiny toast notifications, styled with the Postman palette.
 
+use crate::theme::icon;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,7 +66,7 @@ impl Toasts {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(&t.text).color(p.text)).wrap());
-                                ui.label(egui::RichText::new("×").color(p.text_faint));
+                                ui.label(egui::RichText::new(icon::X).color(p.text_faint));
                             });
                         })
                         .response;

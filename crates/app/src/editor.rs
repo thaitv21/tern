@@ -2,6 +2,7 @@
 
 use crate::highlight::{Lang, pretty_json, pretty_xml};
 use crate::tab::{GraphQlSchemaState, RequestPane, Tab, TabUi};
+use crate::theme::icon;
 use crate::theme::{self, pal};
 use crate::widgets::*;
 use egui::text::LayoutJob;
@@ -73,7 +74,7 @@ pub fn header_row(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec
             }
             ui.add_space(6.0);
             ui.spacing_mut().item_spacing.x = 1.0;
-            let arrow = ui.add(theme::secondary_button(ui, "▾").min_size(vec2(24.0, 28.0)));
+            let arrow = ui.add(theme::secondary_button(ui, icon::CARET_DOWN).min_size(vec2(24.0, 28.0)));
             let arrow = arrow.on_hover_text("More save options");
             egui::Popup::menu(&arrow).show(|ui| {
                 if ui.button("Save as…").clicked() {
@@ -81,7 +82,7 @@ pub fn header_row(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec
                     ui.close();
                 }
             });
-            let save = ui.add_enabled(can_save, theme::secondary_button(ui, "💾 Save").min_size(vec2(0.0, 28.0)));
+            let save = ui.add_enabled(can_save, theme::secondary_button(ui, "\u{E248} Save").min_size(vec2(0.0, 28.0)));
             if save.on_hover_text("Save (Ctrl/Cmd+S)").clicked() {
                 actions.push(EditorAction::Save);
             }
@@ -151,7 +152,7 @@ fn url_bar<R>(
             ui.painter().text(
                 pos2(mrect.right() - 10.0, mrect.center().y),
                 Align2::RIGHT_CENTER,
-                "▾",
+                icon::CARET_DOWN,
                 FontId::proportional(11.0),
                 p.text_muted,
             );
@@ -396,7 +397,7 @@ fn body_editor(ui: &mut Ui, body: &mut Body, scopes: &VarScopes) {
             }
         }
         if let Body::Raw { lang, text } = body {
-            let resp = link_button(ui, &format!("{} ▾", lang.label()));
+            let resp = link_button(ui, &format!("{} \u{E136}", lang.label()));
             egui::Popup::menu(&resp).show(|ui| {
                 for l in RawLang::ALL {
                     if ui.selectable_label(*lang == l, l.label()).clicked() {
@@ -480,7 +481,7 @@ fn multipart_editor(ui: &mut Ui, parts: &mut Vec<FormPart>, scopes: &VarScopes) 
 
             // Type selector (Text / File).
             let kind_resp = ui.interact(cells[2], base.with(("kind", i)), Sense::click());
-            let kind_label = if part.kind == FormPartKind::File { "File ▾" } else { "Text ▾" };
+            let kind_label = if part.kind == FormPartKind::File { "File \u{E136}" } else { "Text \u{E136}" };
             ui.painter().text(
                 pos2(cells[2].left() + 8.0, cells[2].center().y),
                 Align2::LEFT_CENTER,
@@ -505,7 +506,7 @@ fn multipart_editor(ui: &mut Ui, parts: &mut Vec<FormPart>, scopes: &VarScopes) 
                 };
                 let resp = ui.interact(cells[3], base.with(("file", i)), Sense::click());
                 let (text, color) = match &name {
-                    Some(n) => (format!("🗀 {n}"), p.text),
+                    Some(n) => (format!("\u{E25A} {n}"), p.text),
                     None => ("Select file…".to_string(), p.info),
                 };
                 ui.painter().text(
@@ -666,7 +667,7 @@ fn scripts_pane(ui: &mut Ui, tui: &mut TabUi, scripts: &mut Scripts, scopes: &Va
         });
         ui.vertical(|ui| {
             if tui.hide_snippets {
-                if theme::icon_button(ui, "📋", "Show snippets").clicked() {
+                if theme::icon_button(ui, icon::COPY, "Show snippets").clicked() {
                     tui.hide_snippets = false;
                 }
                 return;
@@ -675,7 +676,7 @@ fn scripts_pane(ui: &mut Ui, tui: &mut TabUi, scripts: &mut Scripts, scopes: &Va
             ui.horizontal(|ui| {
                 theme::section_label(ui, "Snippets");
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if theme::icon_button(ui, "▸", "Hide snippets").clicked() {
+                    if theme::icon_button(ui, icon::CARET_RIGHT, "Hide snippets").clicked() {
                         tui.hide_snippets = true;
                     }
                 });
@@ -738,7 +739,7 @@ fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &m
         actions,
         100.0,
         |ui| {
-            let b = theme::secondary_button(ui, "⟳ Schema");
+            let b = theme::secondary_button(ui, "\u{E094} Schema");
             ui.add_enabled_ui(!loading, |ui| ui.add_sized([92.0, BAR_H], b))
                 .inner
                 .on_hover_text("Fetch schema (introspection)")
@@ -821,7 +822,7 @@ fn schema_panel(ui: &mut Ui, schema: &GraphQlSchemaState, filter: &mut String, s
     ui.horizontal(|ui| {
         pane_header(ui, "SCHEMA");
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            if theme::icon_button(ui, "×", "Close schema").clicked() {
+            if theme::icon_button(ui, icon::X, "Close schema").clicked() {
                 *show = false;
             }
         });
@@ -840,7 +841,9 @@ fn schema_panel(ui: &mut Ui, schema: &GraphQlSchemaState, filter: &mut String, s
         GraphQlSchemaState::Loaded(s) => {
             ui.add_sized(
                 [ui.available_width(), 28.0],
-                TextEdit::singleline(filter).align(egui::Align2::LEFT_CENTER).hint_text("🔍 Search types and fields"),
+                TextEdit::singleline(filter)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text("\u{E30C} Search types and fields"),
             );
             ui.add_space(4.0);
             let f = filter.to_lowercase();

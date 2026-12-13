@@ -8,6 +8,7 @@
 //! - the egui widget [`script_editor`]: highlighted editor with a line-number gutter and a
 //!   suggestion popup driven by the model.
 
+use crate::theme::icon;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -36,11 +37,11 @@ pub enum CompletionKind {
 impl CompletionKind {
     fn icon(self) -> &'static str {
         match self {
-            CompletionKind::Function => "ƒ",
-            CompletionKind::Property => "◆",
-            CompletionKind::Keyword => "⌨",
-            CompletionKind::Variable => "$",
-            CompletionKind::Snippet => "✏",
+            CompletionKind::Function => icon::FUNCTION,
+            CompletionKind::Property => icon::CUBE,
+            CompletionKind::Keyword => icon::TEXT_T,
+            CompletionKind::Variable => icon::CURRENCY_DOLLAR,
+            CompletionKind::Snippet => icon::PENCIL_SIMPLE,
         }
     }
 }

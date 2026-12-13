@@ -106,3 +106,7 @@ cargo test -p tern snapshots -- --ignored
 
 Protocol tests run against local servers started inside the tests (wiremock, WebSocket/Socket.IO fakes,
 TCP/UDP echo, an in-process tonic gRPC server). One MQTT test against `test.mosquitto.org` is `#[ignore]`d.
+
+## Credits
+
+Icons: [Phosphor Icons](https://phosphoricons.com) (MIT) via [egui-phosphor](https://github.com/amPerl/egui-phosphor).

@@ -12,6 +12,7 @@ use crate::session_ui::{
 };
 use crate::state::AppState;
 use crate::tab::RequestPane;
+use crate::theme::icon;
 use crate::theme::{self, pal};
 use crate::widgets::*;
 use egui::{Align, Align2, FontId, Layout, RichText, Sense, Ui, pos2, vec2};
@@ -222,7 +223,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
                             let w = ui.available_width() - if tls { 24.0 } else { 0.0 };
                             url_field(ui, &mut r.url, &scopes, "localhost:50051 · http:// or https:// (TLS)", w);
                             if tls {
-                                ui.label(RichText::new("🔒").size(12.0).color(p.text_muted))
+                                ui.label(RichText::new(icon::LOCK_SIMPLE).size(12.0).color(p.text_muted))
                                     .on_hover_text("TLS (https)");
                             }
                         });
@@ -374,43 +375,48 @@ fn method_picker(ui: &mut Ui, r: &mut GrpcRequest, grpc: &GrpcState, width: f32,
     } else {
         RichText::new(format!("{} / {}", short(&r.service), r.method)).color(p.text)
     };
-    egui::ComboBox::from_id_salt("grpc_method").selected_text(text).width(width).height(420.0).show_ui(ui, |ui| {
-        ui.set_min_width(width.max(280.0));
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let services = grpc.schema.as_ref().map(|s| s.services()).unwrap_or_default();
-        if services.is_empty() {
-            if grpc.loading.is_some() {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new("Loading services…").color(p.text_muted));
-                });
-            } else {
-                ui.label(RichText::new("No services loaded.").color(p.text_faint));
-                ui.add_space(4.0);
-                if link_button(ui, "Load service definition", true).clicked() {
-                    *do_load = true;
-                    ui.close();
+    egui::ComboBox::from_id_salt("grpc_method")
+        .icon(crate::theme::combo_caret)
+        .selected_text(text)
+        .width(width)
+        .height(420.0)
+        .show_ui(ui, |ui| {
+            ui.set_min_width(width.max(280.0));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let services = grpc.schema.as_ref().map(|s| s.services()).unwrap_or_default();
+            if services.is_empty() {
+                if grpc.loading.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Loading services…").color(p.text_muted));
+                    });
+                } else {
+                    ui.label(RichText::new("No services loaded.").color(p.text_faint));
+                    ui.add_space(4.0);
+                    if link_button(ui, "Load service definition", true).clicked() {
+                        *do_load = true;
+                        ui.close();
+                    }
+                }
+                return;
+            }
+            for (si, s) in services.iter().enumerate() {
+                if si > 0 {
+                    ui.add_space(4.0);
+                }
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                let g = single_line(ui, &s.name, FontId::proportional(11.5), p.text_muted, rect.width() - 12.0);
+                ui.painter().galley(pos2(rect.left() + 6.0, rect.center().y - g.size().y / 2.0), g, p.text_muted);
+                for m in &s.methods {
+                    let selected = s.name == r.service && m.name == r.method;
+                    if method_row(ui, m, selected).clicked() {
+                        r.service = s.name.clone();
+                        r.method = m.name.clone();
+                        ui.close();
+                    }
                 }
             }
-            return;
-        }
-        for (si, s) in services.iter().enumerate() {
-            if si > 0 {
-                ui.add_space(4.0);
-            }
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-            let g = single_line(ui, &s.name, FontId::proportional(11.5), p.text_muted, rect.width() - 12.0);
-            ui.painter().galley(pos2(rect.left() + 6.0, rect.center().y - g.size().y / 2.0), g, p.text_muted);
-            for m in &s.methods {
-                let selected = s.name == r.service && m.name == r.method;
-                if method_row(ui, m, selected).clicked() {
-                    r.service = s.name.clone();
-                    r.method = m.name.clone();
-                    ui.close();
-                }
-            }
-        }
-    });
+        });
 }
 
 fn method_row(ui: &mut Ui, m: &MethodInfo, selected: bool) -> egui::Response {
@@ -476,7 +482,7 @@ fn service_definition(ui: &mut Ui, r: &mut GrpcRequest, grpc: &GrpcState, do_loa
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        let label = if grpc.schema.is_some() { "⟳ Reload" } else { "⟳ Load services" };
+        let label = if grpc.schema.is_some() { "\u{E094} Reload" } else { "\u{E094} Load services" };
         let b = theme::secondary_button(ui, label).min_size(vec2(0.0, 26.0));
         if ui.add_enabled(grpc.loading.is_none(), b).clicked() {
             *do_load = true;

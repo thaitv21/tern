@@ -3,6 +3,7 @@
 
 use crate::dialogs::{grid_row, link, list_row, pill, th, toggle};
 use crate::state::AppState;
+use crate::theme::icon;
 use crate::theme::{self, pal};
 use crate::widgets::{human_duration, human_size};
 use egui::{Align, Layout, RichText, Sense, Stroke, Ui, vec2};
@@ -193,7 +194,7 @@ pub fn show(state: &mut AppState) {
                 ui.label(RichText::new("Collection Runner").size(16.0).strong().color(p.text));
                 ui.label(RichText::new(&coll_name).color(p.text_muted));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme::icon_button(ui, "×", "Close").clicked() {
+                    if theme::icon_button(ui, icon::X, "Close").clicked() {
                         open = false;
                     }
                 });
@@ -232,15 +233,19 @@ fn config_view(ui: &mut Ui, state: &AppState, w: &mut RunnerWindow, action: &mut
     // Target selection.
     ui.horizontal(|ui| {
         let current = state.workspace.collection(w.collection).map(|c| c.name.clone()).unwrap_or_else(|| "—".into());
-        egui::ComboBox::from_id_salt("run_coll").selected_text(current).width(220.0).show_ui(ui, |ui| {
-            for c in &state.workspace.collections {
-                if ui.selectable_label(c.id == w.collection, &c.name).clicked() {
-                    w.collection = c.id;
-                    w.folder = None;
-                    w.excluded.clear();
+        egui::ComboBox::from_id_salt("run_coll")
+            .icon(crate::theme::combo_caret)
+            .selected_text(current)
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                for c in &state.workspace.collections {
+                    if ui.selectable_label(c.id == w.collection, &c.name).clicked() {
+                        w.collection = c.id;
+                        w.folder = None;
+                        w.excluded.clear();
+                    }
                 }
-            }
-        });
+            });
         let mut opts = vec![];
         if let Some(c) = state.workspace.collection(w.collection) {
             folder_options(&c.items, 0, &mut opts);
@@ -250,18 +255,22 @@ fn config_view(ui: &mut Ui, state: &AppState, w: &mut RunnerWindow, action: &mut
             .and_then(|f| opts.iter().find(|(id, _)| *id == f))
             .map(|(_, n)| n.trim().to_string())
             .unwrap_or_else(|| "Entire collection".into());
-        egui::ComboBox::from_id_salt("run_folder").selected_text(cur).width(200.0).show_ui(ui, |ui| {
-            if ui.selectable_label(w.folder.is_none(), "Entire collection").clicked() {
-                w.folder = None;
-                w.excluded.clear();
-            }
-            for (id, n) in &opts {
-                if ui.selectable_label(w.folder == Some(*id), n).clicked() {
-                    w.folder = Some(*id);
+        egui::ComboBox::from_id_salt("run_folder")
+            .icon(crate::theme::combo_caret)
+            .selected_text(cur)
+            .width(200.0)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(w.folder.is_none(), "Entire collection").clicked() {
+                    w.folder = None;
                     w.excluded.clear();
                 }
-            }
-        });
+                for (id, n) in &opts {
+                    if ui.selectable_label(w.folder == Some(*id), n).clicked() {
+                        w.folder = Some(*id);
+                        w.excluded.clear();
+                    }
+                }
+            });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut env =
                 state.workspace.active_env().map(|e| e.name.clone()).unwrap_or_else(|| "No environment".into());
@@ -441,7 +450,7 @@ fn run_configuration(ui: &mut Ui, w: &mut RunnerWindow) {
                 let file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                 ui.label(RichText::new(file).color(p.text));
                 ui.label(RichText::new(format!("{} rows", w.data.len())).size(12.0).color(p.text_muted));
-                if theme::icon_button(ui, "×", "Remove data file").clicked() {
+                if theme::icon_button(ui, icon::X, "Remove data file").clicked() {
                     w.data_path = None;
                     w.data.clear();
                     w.iterations = w.iterations.max(1);
@@ -534,7 +543,7 @@ fn results_view(ui: &mut Ui, w: &mut RunnerWindow, action: &mut Option<Action>) 
                     *action = Some(Action::Stop);
                 }
             } else {
-                if ui.add(theme::primary_button(ui, "▶ Run again")).clicked() {
+                if ui.add(theme::primary_button(ui, "\u{E3D0} Run again")).clicked() {
                     *action = Some(Action::Start);
                 }
                 if ui.add(theme::secondary_button(ui, "New run")).clicked() {

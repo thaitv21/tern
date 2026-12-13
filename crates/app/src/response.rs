@@ -5,6 +5,7 @@
 //! View preferences that are not part of `TabUi` (Pretty/Raw/Preview, format override, find bar,
 //! wrapping, test filter) live in egui temp memory keyed by the tab id.
 
+use crate::theme::icon;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -428,10 +429,10 @@ fn top_bar(ui: &mut Ui, p: &Palette, pane: &mut ResponsePane, out: &PipelineOutp
         pane_strip(ui, p, pane, &items);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if theme::icon_button(ui, "📋", "Copy response body").clicked() {
+            if theme::icon_button(ui, icon::COPY, "Copy response body").clicked() {
                 ui.ctx().copy_text(resp.body_text());
             }
-            if theme::icon_button(ui, "💾", "Save response body to a file").clicked() {
+            if theme::icon_button(ui, icon::FLOPPY_DISK, "Save response body to a file").clicked() {
                 save_body(resp);
             }
             ui.add_space(6.0);
@@ -510,7 +511,7 @@ fn is_binary(resp: &HttpResponse) -> bool {
 fn render_body(resp: &HttpResponse, mode: BodyMode, fmt: Format) -> String {
     let truncated = resp.body.len() > MAX_RENDER;
     let raw = String::from_utf8_lossy(&resp.body[..resp.body.len().min(MAX_RENDER)]).into_owned();
-    let binary_note = |what: &str| format!("{what} ({} bytes) — use 💾 to save it", resp.body.len());
+    let binary_note = |what: &str| format!("{what} ({} bytes) — use \u{E248} to save it", resp.body.len());
     let mut text = match mode {
         BodyMode::Raw => raw,
         BodyMode::Pretty | BodyMode::Preview if is_image(resp) => binary_note("Image"),
@@ -528,7 +529,7 @@ fn render_body(resp: &HttpResponse, mode: BodyMode, fmt: Format) -> String {
         },
     };
     if truncated {
-        text.push_str("\n\n… (truncated; use 💾 to save the full body)");
+        text.push_str("\n\n… (truncated; use \u{E248} to save the full body)");
     }
     text
 }
@@ -566,7 +567,7 @@ fn body_pane(
             &mut vs.mode,
             &[(BodyMode::Pretty, "Pretty"), (BodyMode::Raw, "Raw"), (BodyMode::Preview, "Preview")],
         );
-        let menu_label = RichText::new(format!("{} ▾", fmt.label())).size(12.0).color(p.text);
+        let menu_label = RichText::new(format!("{} \u{E136}", fmt.label())).size(12.0).color(p.text);
         ui.menu_button(menu_label, |ui| {
             for f in [Format::Auto, Format::Json, Format::Xml, Format::Html, Format::Text] {
                 let label =
@@ -581,7 +582,7 @@ fn body_pane(
         .on_hover_text("Body format (Auto = detect from Content-Type)");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if theme::icon_button(ui, "📋", "Copy response body").clicked() {
+            if theme::icon_button(ui, icon::COPY, "Copy response body").clicked() {
                 ui.ctx().copy_text(resp.body_text());
             }
             let wrap = !vs.nowrap;
@@ -595,7 +596,7 @@ fn body_pane(
                 vs.nowrap = !vs.nowrap;
             }
             let find_tip = if vs.find_open { "Close search" } else { "Search in response" };
-            if theme::icon_button(ui, "🔍", find_tip).clicked() {
+            if theme::icon_button(ui, icon::MAGNIFYING_GLASS, find_tip).clicked() {
                 vs.find_open = !vs.find_open;
                 vs.focus_find = vs.find_open;
             }
@@ -642,7 +643,7 @@ fn body_pane(
     if resp.body.len() > MAX_RENDER {
         ui.label(
             RichText::new(format!(
-                "Response is large ({}); showing the first {}. Use 💾 to save the full body.",
+                "Response is large ({}); showing the first {}. Use \u{E248} to save the full body.",
                 human_size(resp.body.len() as u64),
                 human_size(MAX_RENDER as u64)
             ))
@@ -699,7 +700,7 @@ fn find_bar(ui: &mut Ui, p: &Palette, vs: &mut ViewState, derived: &Derived) {
             let text = if n == 1 { "1 matching line".to_string() } else { format!("{n} matching lines") };
             ui.label(RichText::new(text).size(12.0).color(if n == 0 { p.danger } else { p.text_muted }));
         }
-        if theme::icon_button(ui, "×", "Close search").clicked() {
+        if theme::icon_button(ui, icon::X, "Close search").clicked() {
             vs.find_open = false;
         }
     });
