@@ -52,8 +52,11 @@ cargo run --release -p tern
 The release binary is `target/release/tern`. On macOS you can wrap it in an app bundle:
 
 ```bash
-./scripts/bundle-macos.sh   # creates target/release/Tern.app
+./scripts/bundle-macos.sh                       # host architecture: target/release/Tern.app
+./scripts/bundle-macos.sh x86_64-apple-darwin   # Intel: target/x86_64-apple-darwin/release/Tern.app
 ```
+
+Building for another architecture needs its Rust target first (`rustup target add x86_64-apple-darwin`).
 
 ## Keyboard shortcuts
 

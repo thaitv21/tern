@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
 # Build the release binary and wrap it in a macOS .app bundle.
+#
+#   ./scripts/bundle-macos.sh                         # host architecture -> target/release/Tern.app
+#   ./scripts/bundle-macos.sh x86_64-apple-darwin     # Intel             -> target/x86_64-apple-darwin/release/Tern.app
+#   ./scripts/bundle-macos.sh aarch64-apple-darwin    # Apple silicon     -> target/aarch64-apple-darwin/release/Tern.app
 set -euo pipefail
 cd "$(dirname "$0")/.."
+TARGET=${1:-}
+# The host binary draws the app icon, so it is built in every case.
 cargo build --release -p tern
-APP=target/release/Tern.app
+if [ -n "$TARGET" ]; then
+  cargo build --release -p tern --target "$TARGET"
+  OUT=target/$TARGET/release
+else
+  OUT=target/release
+fi
+APP=$OUT/Tern.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 mkdir -p "$APP/Contents/Resources"
-cp target/release/tern "$APP/Contents/MacOS/"
+cp "$OUT/tern" "$APP/Contents/MacOS/"
 # App icon generated from the logo drawn in code.
 ICONSET=$(mktemp -d)/AppIcon.iconset
 mkdir -p "$ICONSET"
