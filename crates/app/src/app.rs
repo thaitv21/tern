@@ -84,14 +84,30 @@ fn debug_repaint() -> bool {
     *ON.get_or_init(|| std::env::var_os("TERN_DEBUG_REPAINT").is_some())
 }
 
+/// `TERN_DEBUG_FRAMES=1` logs each frame's interval, the previous frame's CPU time and the scroll
+/// input (scrolling smoothness investigations).
+fn debug_frames() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("TERN_DEBUG_FRAMES").is_some())
+}
+
 impl eframe::App for TernApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let TernApp { state, shell } = self;
         if debug_repaint() {
             let causes = ui.ctx().repaint_causes();
             if !causes.is_empty() {
                 eprintln!("[repaint] {causes:?}");
             }
+        }
+        if debug_frames() {
+            let (t, dt, smooth) = ui.input(|i| (i.time, i.unstable_dt, i.smooth_scroll_delta().y));
+            let cpu = frame.info().cpu_usage.unwrap_or(0.0);
+            eprintln!(
+                "[frame] t {t:9.3}  dt {:6.1} ms  prev cpu {:6.2} ms  scroll {smooth:7.1}",
+                dt * 1000.0,
+                cpu * 1000.0
+            );
         }
         state.poll();
         shortcuts(state, shell);
@@ -162,7 +178,7 @@ impl eframe::App for TernApp {
         eframe::set_value(storage, SHELL_KEY, &prefs);
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         self.state.on_exit();
     }
 }
