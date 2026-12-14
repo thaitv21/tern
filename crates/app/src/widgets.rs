@@ -430,29 +430,51 @@ struct Block {
 /// Blocks of a [`CodeDoc`] for one wrap width, with their vertical positions.
 struct CodeLayout {
     key: u64,
+    /// Key of `widths` (document and font): they are reused when only the wrap width changes.
+    widths_key: u64,
+    /// Estimated width of each line (an upper bound, see [`TextWidths`]).
+    widths: Arc<Vec<f32>>,
     blocks: Vec<Block>,
     /// Top of each block relative to the text origin, plus the total height at the end.
     tops: Vec<f32>,
 }
 
-/// Upper bound of the width of `s` in columns of a monospace font, or `None` when it may be
-/// wider than `max_cols` (estimated generously: tabs and non-ASCII characters count extra).
-fn fits_columns(s: &str, max_cols: f32) -> bool {
-    if (s.len() as f32) <= max_cols && s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
-        return true;
+/// Generous estimate (an upper bound) of the laid-out width of a text in a monospace font,
+/// without laying it out: printable ASCII is exact, other characters use their glyph advance
+/// (looked up once per character) plus a small margin, tabs and control characters count extra.
+struct TextWidths<F: FnMut(char) -> f32> {
+    char_w: f32,
+    /// Advance of a non-ASCII character, `0.0` when unknown.
+    glyph_w: F,
+    known: HashMap<char, f32>,
+}
+
+impl<F: FnMut(char) -> f32> TextWidths<F> {
+    fn new(char_w: f32, glyph_w: F) -> Self {
+        TextWidths { char_w, glyph_w, known: HashMap::new() }
     }
-    let mut cols = 0.0;
-    for c in s.chars() {
-        cols += match c {
-            ' '..='~' => 1.0,
-            '\t' => 8.0,
-            _ => 2.5,
-        };
-        if cols > max_cols {
-            return false;
+
+    fn width(&mut self, s: &str) -> f32 {
+        let cw = self.char_w;
+        if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+            return s.len() as f32 * cw;
         }
+        let mut w = 0.0;
+        for c in s.chars() {
+            w += match c {
+                ' '..='~' => cw,
+                '\t' => 8.0 * cw,
+                c if c.is_control() => 2.5 * cw,
+                c => *self.known.entry(c).or_insert_with(|| {
+                    let g = (self.glyph_w)(c);
+                    // Missing glyphs (tofu) and zero-width marks: assume something wide.
+                    if g > 0.0 { g.max(cw) } else { 2.5 * cw }
+                }),
+            };
+        }
+        // Shaping and fallback-font metrics may differ slightly from the sum of advances.
+        w * 1.03 + cw
     }
-    true
 }
 
 /// End of the block starting at `start` of a long line ending at `end`: at most [`BLOCK_BYTES`]
@@ -483,14 +505,19 @@ fn build_layout(
     dark: bool,
     font: &FontId,
     key: u64,
+    (widths_key, widths): (u64, Option<Arc<Vec<f32>>>),
 ) -> CodeLayout {
+    let mut est = TextWidths::new(char_w, |c| ui.fonts_mut(|f| f.glyph_width(font, c)));
+    // Line widths do not depend on the wrap width: estimated once per text and font.
+    let widths = widths
+        .unwrap_or_else(|| Arc::new(doc.lines.iter().map(|&(start, end)| est.width(&text[start..end])).collect()));
     let mut blocks = Vec::with_capacity(doc.lines.len());
     let mut tops = Vec::with_capacity(doc.lines.len() + 1);
     // Safety margin: anything estimated within two columns of the edge is measured.
-    let max_cols = (wrap / char_w - 2.0).max(0.0);
+    let max_w = wrap - 2.0 * char_w;
     let mut y = 0.0;
     for (line, &(start, end)) in doc.lines.iter().enumerate() {
-        if fits_columns(&text[start..end], max_cols) {
+        if widths[line] <= max_w {
             blocks.push(Block { start, end, line, first: true, last: true });
             tops.push(y);
             y += row_h;
@@ -500,7 +527,7 @@ fn build_layout(
         let mut s = start;
         while s < end {
             let e = block_end(text, s, end);
-            let h = if fits_columns(&text[s..e], max_cols) {
+            let h = if est.width(&text[s..e]) <= max_w {
                 row_h
             } else {
                 let job = doc.job(text, s..e, wrap, dark, font);
@@ -513,7 +540,7 @@ fn build_layout(
         }
     }
     tops.push(y);
-    CodeLayout { key, blocks, tops }
+    CodeLayout { key, widths_key, widths, blocks, tops }
 }
 
 /// Text selection of a large code view, as byte offsets into the text.
@@ -534,16 +561,17 @@ fn byte_of_char(s: &str, chars: usize) -> usize {
     s.char_indices().nth(chars).map(|(i, _)| i).unwrap_or(s.len())
 }
 
-/// Byte range of the word (or single other character) at byte `at` of `text`.
+/// Byte range of the word around the cursor at byte `at` of `text` (a char boundary), as a
+/// double-click selects it in a `TextEdit`: egui's word boundaries within the line.
 fn word_at(text: &str, at: usize) -> std::ops::Range<usize> {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let Some(c) = text[at..].chars().next() else { return at..at };
-    if !is_word(c) {
-        return at..at + c.len_utf8();
-    }
-    let start = text[..at].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map(|(i, _)| i).unwrap_or(at);
-    let end = text[at..].char_indices().find(|(_, c)| !is_word(*c)).map(|(i, _)| at + i).unwrap_or(text.len());
-    start..end
+    use egui::text_selection::text_cursor_state::{ccursor_next_word, ccursor_previous_word};
+    let line_start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line_end = text[at..].find('\n').map(|i| at + i).unwrap_or(text.len());
+    let line = &text[line_start..line_end];
+    let cursor = CCursor::new(line[..at - line_start].chars().count());
+    let start = byte_of_char(line, ccursor_previous_word(line, cursor).index.0);
+    let end = byte_of_char(line, ccursor_next_word(line, cursor).index.0);
+    line_start + start..line_start + end.max(start)
 }
 
 /// Virtualized read-only code view: lines are split and highlighted once per text, positioned
@@ -554,7 +582,12 @@ fn large_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text
     let dark = p.dark;
     let font = mono(ui);
     let view_id = ui.make_persistent_id(&id);
-    let doc_key = egui::util::hash((key, text.len(), lang));
+    // A few sampled bytes guard against a caller reusing `key` for another text of the same
+    // length (the cached line offsets would not match it).
+    let b = text.as_bytes();
+    let sample = |at: usize| &b[at.min(b.len())..(at + 32).min(b.len())];
+    let doc_key =
+        egui::util::hash((key, text.len(), lang, sample(0), sample(b.len() / 2), sample(b.len().saturating_sub(32))));
 
     let doc = with_cache(ui.ctx(), |c| {
         let pass = c.pass;
@@ -585,18 +618,28 @@ fn large_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text
             // egui rounds wrap widths to whole points.
             let wrap = (avail_w - 2.0 * margin.x).max(char_w * 8.0).round();
             let layout_key = egui::util::hash((doc_key, wrap.to_bits(), row_h.to_bits(), char_w.to_bits(), &font));
-            let layout = with_cache(ui.ctx(), |c| {
+            let widths_key = egui::util::hash((doc_key, char_w.to_bits(), &font));
+            let cached = with_cache(ui.ctx(), |c| {
                 let pass = c.pass;
-                c.layouts.get_mut(&view_id).filter(|e| e.1.key == layout_key).map(|e| {
+                let e = c.layouts.get_mut(&view_id)?;
+                if e.1.key == layout_key {
                     e.0 = pass;
-                    Arc::clone(&e.1)
-                })
-            })
-            .unwrap_or_else(|| {
-                let l = Arc::new(build_layout(ui, &doc, text, wrap, row_h, char_w, dark, &font, layout_key));
-                with_cache(ui.ctx(), |c| c.layouts.insert(view_id, (c.pass, Arc::clone(&l))));
-                l
+                    Some(Ok(Arc::clone(&e.1)))
+                } else {
+                    // Other wrap width: keep the line widths if the text and font are the same.
+                    Some(Err((e.1.widths_key == widths_key).then(|| Arc::clone(&e.1.widths))))
+                }
             });
+            let layout = match cached {
+                Some(Ok(l)) => l,
+                prev => {
+                    let widths = (widths_key, prev.and_then(Result::err).flatten());
+                    let l = build_layout(ui, &doc, text, wrap, row_h, char_w, dark, &font, layout_key, widths);
+                    let l = Arc::new(l);
+                    with_cache(ui.ctx(), |c| c.layouts.insert(view_id, (c.pass, Arc::clone(&l))));
+                    l
+                }
+            };
             let total_h = layout.tops.last().copied().unwrap_or(0.0);
             let (rect, resp) = ui.allocate_exact_size(vec2(avail_w, total_h + 2.0 * margin.y), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Code view"));
@@ -1206,20 +1249,95 @@ mod tests {
     }
 
     #[test]
-    fn column_estimate_is_generous() {
-        assert!(fits_columns("abc", 3.0));
-        assert!(!fits_columns("abcd", 3.0));
-        assert!(!fits_columns("a\tb", 3.0));
-        assert!(!fits_columns("éé", 3.0));
+    fn width_estimate_is_an_upper_bound() {
+        egui_kittest::Harness::new_ui(|ui| check_width_estimate(ui));
+    }
+
+    fn check_width_estimate(ui: &Ui) {
+        let font = FontId::monospace(12.0);
+        let char_w = ui.fonts_mut(|f| f.glyph_width(&font, 'M'));
+        let mut est = TextWidths::new(char_w, |c| ui.fonts_mut(|f| f.glyph_width(&font, c)));
+        assert_eq!(est.width("abc"), 3.0 * char_w);
+        let mut checked = 0;
+        for s in [
+            "  \"name\": \"Ren\u{e9}e M\u{fc}ller \u{e0} Z\u{fc}rich, \u{f1}and\u{fa} \u{e7}a va\",",
+            "\u{394}\u{3bb}\u{3c6}\u{3b1} \u{416}\u{438}\u{437}\u{43d}\u{44c} \u{2192} \u{2713}",
+            "tab\there\tand\tthere",
+            "e\u{301}e\u{301}e\u{301} combining marks",
+            "\u{1f600}\u{1f680} emoji \u{2764}",
+            "\u{0}\u{1}\u{7f} control",
+        ] {
+            let line = s.repeat(4);
+            // The test fonts lack some glyphs (laying them out would panic).
+            if !ui.fonts_mut(|f| f.has_glyphs(&font, &line.replace(|c: char| c.is_control(), ""))) {
+                eprintln!("skipped {line:?}");
+                continue;
+            }
+            checked += 1;
+            let actual = ui.fonts_mut(|f| f.layout_no_wrap(line.clone(), font.clone(), Color32::WHITE)).size().x;
+            assert!(est.width(&line) >= actual, "{line:?}: estimated {} < {actual}", est.width(&line));
+        }
+        assert!(checked >= 3, "only {checked} lines checked");
     }
 
     #[test]
     fn word_selection() {
-        let t = "{\"name_1\": 42}";
+        let t = "{\"name_1\": 42}\nfoo bar";
         assert_eq!(&t[word_at(t, 4)], "name_1");
-        assert_eq!(&t[word_at(t, 1)], "\"");
+        // Right after a word (as when double-clicking its right half): that word, extended to
+        // the next boundary like a `TextEdit` does.
+        assert_eq!(&t[word_at(t, 8)], "name_1\"");
         assert_eq!(&t[word_at(t, 12)], "42");
-        assert_eq!(word_at(t, t.len()), t.len()..t.len());
+        assert_eq!(&t[word_at(t, 13)], "42}");
+        // Lines are separate: never selects across the line break.
+        assert_eq!(&t[word_at(t, 14)], "42}");
+        assert_eq!(&t[word_at(t, 15)], "foo");
+        assert_eq!(&t[word_at(t, 16)], "foo");
+        assert_eq!(&t[word_at(t, t.len())], "bar");
+        // Multi-byte characters keep byte offsets on char boundaries.
+        let u = "x \u{e9}t\u{e9} y";
+        assert_eq!(&u[word_at(u, 4)], "\u{e9}t\u{e9}");
+    }
+
+    /// Block heights of the virtualized view match egui's own layout of each line, at several
+    /// wrap widths, and line widths are reused across wrap widths.
+    #[test]
+    fn layout_heights_match_egui() {
+        egui_kittest::Harness::new_ui(|ui| check_layout_heights(ui));
+    }
+
+    fn check_layout_heights(ui: &Ui) {
+        let font = FontId::monospace(12.0);
+        let (row_h, char_w) = ui.fonts_mut(|f| {
+            (f.layout_no_wrap("0".into(), font.clone(), Color32::WHITE).size().y, f.glyph_width(&font, 'M'))
+        });
+        let mut text = String::new();
+        for i in 0..40 {
+            text.push_str(&"word ".repeat(i * 3));
+            text.push_str(&format!("\"caf\u{e9} {i}\": \"na\u{ef}ve r\u{e9}sum\u{e9} {}\",\r\n", "\u{e9}".repeat(i)));
+            text.push_str("\t{\"key\": [1, 2, 3]}\n\n");
+        }
+        let doc = CodeDoc::new(&text, Lang::Json, 7);
+        let mut widths = None;
+        for wrap in [120.0f32, 333.0, 600.0, 2000.0] {
+            let l = build_layout(ui, &doc, &text, wrap, row_h, char_w, true, &font, 1, (2, widths.clone()));
+            if let Some(w) = &widths {
+                assert!(Arc::ptr_eq(w, &l.widths), "line widths are reused for another wrap width");
+            }
+            widths = Some(Arc::clone(&l.widths));
+            assert_eq!(l.tops.len(), l.blocks.len() + 1);
+            for (bi, b) in l.blocks.iter().enumerate() {
+                let job = doc.job(&text, b.start..b.end, wrap, true, &font);
+                let h = ui.fonts_mut(|f| f.layout_job(job)).size().y.max(row_h);
+                assert_eq!(l.tops[bi + 1] - l.tops[bi], h, "block {bi} at wrap {wrap}");
+            }
+            // Blocks cover every line, in order.
+            let mut covered = vec![false; doc.lines.len()];
+            for b in &l.blocks {
+                covered[b.line] |= b.first;
+            }
+            assert!(covered.iter().all(|c| *c));
+        }
     }
 
     /// Drag-select in the virtualized view and copy: the copied text is the selected range.
