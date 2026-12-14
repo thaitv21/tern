@@ -10,6 +10,7 @@
 use crate::completion::{Candidate, Completion, CompletionKind, completing_editor, filter};
 use crate::highlight::Lang;
 use egui::Ui;
+use std::sync::Arc;
 use tern_core::vars::VarScopes;
 use tern_protocols::graphql::{GqlField, GqlType, GraphQlSchema};
 
@@ -24,8 +25,37 @@ pub fn query_editor(
     scopes: Option<&VarScopes>,
     rows: usize,
 ) -> egui::Response {
-    let complete_gql = |text: &str, cursor: usize, manual: bool| complete(text, cursor, schema, manual);
+    // The editor asks for suggestions every frame while the popup is open (twice per frame):
+    // memoize the last result so the query is only re-lexed after an edit or a cursor move.
+    let ctx = ui.ctx().clone();
+    let memo_id = ui.make_persistent_id(("gql_complete_memo", &id));
+    let schema_key = schema.map_or((0, 0), |s| (s.types.as_ptr() as usize, s.types.len()));
+    let complete_gql = |text: &str, cursor: usize, manual: bool| {
+        let memo: Option<Arc<Memo>> = ctx.data(|d| d.get_temp(memo_id));
+        if let Some(m) = memo
+            && m.cursor == cursor
+            && m.manual == manual
+            && m.schema == schema_key
+            && m.text == text
+        {
+            return m.result.clone();
+        }
+        let result = complete(text, cursor, schema, manual);
+        let memo = Memo { text: text.to_string(), cursor, manual, schema: schema_key, result: result.clone() };
+        ctx.data_mut(|d| d.insert_temp(memo_id, Arc::new(memo)));
+        result
+    };
     completing_editor(ui, id, query, Lang::GraphQl, scopes, rows, &complete_gql, opens_on)
+}
+
+/// Last completion computed by [`query_editor`] and its inputs.
+struct Memo {
+    text: String,
+    cursor: usize,
+    manual: bool,
+    /// Address and length of the schema's types.
+    schema: (usize, usize),
+    result: Option<Completion>,
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -7,13 +7,15 @@
 //! JSON) when a checkbox is clicked.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::editor::pane_header_row;
 use crate::tab::GraphQlSchemaState;
 use crate::theme::icon;
 use crate::theme::{self, pal};
 use egui::text::LayoutJob;
-use egui::{FontId, Id, RichText, Sense, TextEdit, TextFormat, Ui};
+use egui::{FontId, Id, RichText, Sense, TextEdit, TextFormat, Ui, vec2};
 use serde_json::{Map, Value};
 use tern_protocols::graphql::{GqlType, GraphQlSchema};
 
@@ -1005,13 +1007,90 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
             .any(|w| w.iter().zip(needle.as_bytes()).all(|(a, b)| a.to_ascii_lowercase() == *b))
 }
 
+/// Name -> position of the schema's types, kept across frames: [`GraphQlSchema::get`] is a
+/// linear search, and the explorer resolves the type of every listed field each frame.
+struct SchemaIndex {
+    /// Address and length of `schema.types` the index was built for.
+    key: (usize, usize),
+    by_name: HashMap<String, usize>,
+    /// Set when a lookup disagreed with the schema (replaced in place): rebuild next frame.
+    stale: AtomicBool,
+}
+
+impl SchemaIndex {
+    fn key(schema: &GraphQlSchema) -> (usize, usize) {
+        (schema.types.as_ptr() as usize, schema.types.len())
+    }
+
+    fn build(schema: &GraphQlSchema) -> SchemaIndex {
+        let mut by_name = HashMap::with_capacity(schema.types.len());
+        for (i, t) in schema.types.iter().enumerate() {
+            by_name.entry(t.name.clone()).or_insert(i);
+        }
+        SchemaIndex { key: Self::key(schema), by_name, stale: AtomicBool::new(false) }
+    }
+
+    /// The index for `schema` from egui memory, rebuilt when the schema changed.
+    fn load(ctx: &egui::Context, schema: &GraphQlSchema) -> Arc<SchemaIndex> {
+        let id = Id::unique("gql_builder_schema_index");
+        let cached: Option<Arc<SchemaIndex>> = ctx.data(|d| d.get_temp(id));
+        match cached {
+            Some(ix) if ix.key == Self::key(schema) && !ix.stale.load(Ordering::Relaxed) => ix,
+            _ => {
+                let ix = Arc::new(Self::build(schema));
+                ctx.data_mut(|d| d.insert_temp(id, ix.clone()));
+                ix
+            }
+        }
+    }
+
+    /// Same result as [`GraphQlSchema::get`]: every hit is verified, so an outdated index only
+    /// costs a linear search (and a rebuild on the next frame).
+    fn get<'s>(&self, schema: &'s GraphQlSchema, name: &str) -> Option<&'s GqlType> {
+        match self.by_name.get(name).and_then(|&i| schema.types.get(i)) {
+            Some(t) if t.name == name => Some(t),
+            hit => {
+                let found = schema.get(name);
+                if hit.is_some() || found.is_some() {
+                    self.stale.store(true, Ordering::Relaxed);
+                }
+                found
+            }
+        }
+    }
+
+    /// As [`composite`].
+    fn composite<'s>(&self, schema: &'s GraphQlSchema, type_name: &str) -> Option<&'s GqlType> {
+        self.get(schema, base_type(type_name))
+            .filter(|t| matches!(t.kind.as_str(), "OBJECT" | "INTERFACE") && !t.fields.is_empty())
+    }
+}
+
+/// Parse of the query, cached across frames and redone only when the text changes.
+fn parse_cached(ctx: &egui::Context, query: &str) -> Arc<(String, Option<Document>)> {
+    let id = Id::unique("gql_builder_parsed_query");
+    let cached: Option<Arc<(String, Option<Document>)>> = ctx.data(|d| d.get_temp(id));
+    match cached {
+        Some(c) if c.0 == query => c,
+        _ => {
+            let c = Arc::new((query.to_string(), parse(query).ok()));
+            ctx.data_mut(|d| d.insert_temp(id, c.clone()));
+            c
+        }
+    }
+}
+
 struct Tree<'a> {
     schema: &'a GraphQlSchema,
+    index: &'a SchemaIndex,
     doc: Option<&'a Document>,
     filter: String,
     memo: HashMap<(&'a str, usize), bool>,
     pending: Option<(OpKind, Vec<String>)>,
     mono: FontId,
+    /// Measured height of a [leaf, expandable] row. Once known, rows outside the visible part
+    /// of the scroll area only reserve their space instead of building widgets.
+    row_h: [Option<f32>; 2],
 }
 
 impl<'a> Tree<'a> {
@@ -1023,18 +1102,22 @@ impl<'a> Tree<'a> {
         if let Some(&m) = self.memo.get(&(ty.name.as_str(), levels)) {
             return m;
         }
-        let schema = self.schema;
+        let (schema, index) = (self.schema, self.index);
         let m = ty.fields.iter().any(|f| contains_ci(&f.name, &self.filter))
-            || ty.fields.iter().any(|f| composite(schema, &f.type_name).is_some_and(|c| self.has_match(c, levels - 1)));
+            || ty
+                .fields
+                .iter()
+                .any(|f| index.composite(schema, &f.type_name).is_some_and(|c| self.has_match(c, levels - 1)));
         self.memo.insert((ty.name.as_str(), levels), m);
         m
     }
 
-    fn rows(&mut self, ui: &mut Ui, op: OpKind, ty: &'a GqlType, path: &mut Vec<&'a str>, filtering: bool) {
-        let p = pal(ui);
+    /// Rows of the fields of `ty`. `parent` is the id of the parent row (open state of the rows
+    /// is keyed by it and the field name).
+    fn rows(&mut self, ui: &mut Ui, op: OpKind, ty: &'a GqlType, path: &mut Vec<&'a str>, parent: Id, filtering: bool) {
         let depth = path.len();
         for fl in &ty.fields {
-            let child = composite(self.schema, &fl.type_name);
+            let child = self.index.composite(self.schema, &fl.type_name);
             let self_match = filtering && contains_ci(&fl.name, &self.filter);
             let desc_match = filtering
                 && !self_match
@@ -1044,63 +1127,95 @@ impl<'a> Tree<'a> {
                 continue;
             }
             path.push(&fl.name);
-            let open_id = Id::unique(("gql_builder_open", op, path.join(".")));
-            let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+            let open_id = parent.with(fl.name.as_str());
             let expandable = child.is_some() && depth < MAX_DEPTH;
+            // The stored open state only matters for a row that can be toggled.
+            let stored_open = expandable && !desc_match && ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+            let mut open = stored_open;
             let shown_open = expandable && (open || desc_match);
-            let enabled = self.doc.is_some();
-            let selected = self.doc.is_some_and(|d| is_selected(d, op, path));
 
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.add_space(depth as f32 * INDENT);
-                if expandable {
-                    let caret = if shown_open { icon::CARET_DOWN } else { icon::CARET_RIGHT };
-                    let btn = egui::Button::new(RichText::new(caret).size(11.0).color(p.text_muted)).frame(false);
-                    if ui.add_sized([12.0, 18.0], btn).clicked() && !desc_match {
-                        open = !open;
-                    }
-                } else {
-                    ui.add_space(12.0);
+            let kind = expandable as usize;
+            let top = ui.cursor().min.y;
+            let clip = ui.clip_rect();
+            if let Some(h) = self.row_h[kind].filter(|&h| top + h < clip.min.y || top > clip.max.y) {
+                // Off screen: reserve the row's space only.
+                ui.allocate_space(vec2(0.0, h));
+            } else {
+                let row = self.row(ui, op, fl, path, expandable, shown_open, desc_match, &mut open);
+                self.row_h[kind] = Some(row.rect.height());
+                if open != stored_open {
+                    ui.data_mut(|d| d.insert_temp(open_id, open));
                 }
-                let mut checked = selected;
-                if ui.add_enabled(enabled, egui::Checkbox::without_text(&mut checked)).changed() {
-                    self.pending = Some((op, path.iter().map(|s| s.to_string()).collect()));
-                }
-                let mut job = LayoutJob::default();
-                let fmt = |c| TextFormat { font_id: self.mono.clone(), color: c, ..Default::default() };
-                job.append(&fl.name, 0.0, fmt(p.text));
-                if !fl.args.is_empty() {
-                    let args =
-                        fl.args.iter().map(|a| format!("{}: {}", a.name, a.type_name)).collect::<Vec<_>>().join(", ");
-                    job.append(&format!("({args})"), 0.0, fmt(p.text_muted));
-                }
-                job.append(": ", 0.0, fmt(p.text_faint));
-                job.append(&fl.type_name, 0.0, fmt(p.info));
-                let mut resp = ui.add(egui::Label::new(job).truncate().sense(Sense::click()));
-                if !fl.description.is_empty() {
-                    resp = resp.on_hover_text(&fl.description);
-                }
-                if resp.clicked() {
-                    if expandable {
-                        if !desc_match {
-                            open = !open;
-                        }
-                    } else if enabled {
-                        self.pending = Some((op, path.iter().map(|s| s.to_string()).collect()));
-                    }
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
 
             if let Some(c) = child
                 && expandable
                 && (open || desc_match)
             {
-                self.rows(ui, op, c, path, filtering && !self_match);
+                self.rows(ui, op, c, path, open_id, filtering && !self_match);
             }
             path.pop();
         }
+    }
+
+    /// One field row: caret, checkbox and `name(args): Type` label.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        op: OpKind,
+        fl: &'a tern_protocols::graphql::GqlField,
+        path: &[&'a str],
+        expandable: bool,
+        shown_open: bool,
+        desc_match: bool,
+        open: &mut bool,
+    ) -> egui::Response {
+        let p = pal(ui);
+        let depth = path.len() - 1;
+        let enabled = self.doc.is_some();
+        let selected = self.doc.is_some_and(|d| is_selected(d, op, path));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(depth as f32 * INDENT);
+            if expandable {
+                let caret = if shown_open { icon::CARET_DOWN } else { icon::CARET_RIGHT };
+                let btn = egui::Button::new(RichText::new(caret).size(11.0).color(p.text_muted)).frame(false);
+                if ui.add_sized([12.0, 18.0], btn).clicked() && !desc_match {
+                    *open = !*open;
+                }
+            } else {
+                ui.add_space(12.0);
+            }
+            let mut checked = selected;
+            if ui.add_enabled(enabled, egui::Checkbox::without_text(&mut checked)).changed() {
+                self.pending = Some((op, path.iter().map(|s| s.to_string()).collect()));
+            }
+            let mut job = LayoutJob::default();
+            let fmt = |c| TextFormat { font_id: self.mono.clone(), color: c, ..Default::default() };
+            job.append(&fl.name, 0.0, fmt(p.text));
+            if !fl.args.is_empty() {
+                let args =
+                    fl.args.iter().map(|a| format!("{}: {}", a.name, a.type_name)).collect::<Vec<_>>().join(", ");
+                job.append(&format!("({args})"), 0.0, fmt(p.text_muted));
+            }
+            job.append(": ", 0.0, fmt(p.text_faint));
+            job.append(&fl.type_name, 0.0, fmt(p.info));
+            let mut resp = ui.add(egui::Label::new(job).truncate().sense(Sense::click()));
+            if !fl.description.is_empty() {
+                resp = resp.on_hover_text(&fl.description);
+            }
+            if resp.clicked() {
+                if expandable {
+                    if !desc_match {
+                        *open = !*open;
+                    }
+                } else if enabled {
+                    self.pending = Some((op, path.iter().map(|s| s.to_string()).collect()));
+                }
+            }
+        })
+        .response
     }
 }
 
@@ -1140,7 +1255,8 @@ pub fn explorer(
                     .align(egui::Align2::LEFT_CENTER)
                     .hint_text(format!("{} Search types and fields", icon::MAGNIFYING_GLASS)),
             );
-            let doc = parse(query).ok();
+            let parsed = parse_cached(ui.ctx(), query);
+            let doc = parsed.1.as_ref();
             if doc.is_none() {
                 ui.label(RichText::new("Fix the query to use the builder").size(11.5).color(p.text_muted));
             }
@@ -1148,14 +1264,19 @@ pub fn explorer(
             let f = filter.trim().to_lowercase();
             let mono = FontId::monospace(11.5);
             let mut pending = None;
+            let index = SchemaIndex::load(ui.ctx(), s);
+            let row_h_id = Id::unique("gql_builder_row_h");
+            let row_h = ui.data(|d| d.get_temp::<[Option<f32>; 2]>(row_h_id)).unwrap_or_default();
             egui::ScrollArea::vertical().id_salt("schema_scroll").auto_shrink([false, false]).show(ui, |ui| {
                 let mut tree = Tree {
                     schema: s,
-                    doc: doc.as_ref(),
+                    index: &index,
+                    doc,
                     filter: f.clone(),
                     memo: HashMap::new(),
                     pending: None,
                     mono: mono.clone(),
+                    row_h,
                 };
                 for kind in OpKind::ALL {
                     let Some(root) = kind.root(s).and_then(|r| s.get(r)) else { continue };
@@ -1178,10 +1299,14 @@ pub fn explorer(
                         .default_open(kind == OpKind::Query)
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
-                            tree.rows(ui, kind, root, &mut Vec::new(), !f.is_empty());
+                            let root_id = Id::unique(("gql_builder_open", kind));
+                            tree.rows(ui, kind, root, &mut Vec::new(), root_id, !f.is_empty());
                         });
                 }
                 pending = tree.pending.take();
+                if tree.row_h != row_h {
+                    ui.data_mut(|d| d.insert_temp(row_h_id, tree.row_h));
+                }
                 ui.add_space(6.0);
                 types_section(ui, s, &f, &mono);
             });
@@ -1202,7 +1327,10 @@ fn types_section(ui: &mut Ui, s: &GraphQlSchema, f: &str, mono: &FontId) {
         .show(ui, |ui| {
             let roots = [s.query_type.as_deref(), s.mutation_type.as_deref(), s.subscription_type.as_deref()];
             let mut types: Vec<_> = s.user_types().collect();
-            types.sort_by_key(|t| (!roots.contains(&Some(t.name.as_str())), t.name.clone()));
+            types.sort_by(|a, b| {
+                let key = |t: &GqlType| !roots.contains(&Some(t.name.as_str()));
+                (key(a), &a.name).cmp(&(key(b), &b.name))
+            });
             for t in types {
                 let matches = contains_ci(&t.name, f) || t.fields.iter().any(|fl| contains_ci(&fl.name, f));
                 if !matches {
