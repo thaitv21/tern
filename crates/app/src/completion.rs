@@ -5,8 +5,9 @@
 //!   position, figures out what can be typed there (members of the `pm` API tree, top-level
 //!   identifiers, keywords, snippets, or variable names inside `pm.environment.get("…")` /
 //!   `{{…}}` strings);
-//! - the egui widget [`script_editor`]: highlighted editor with a line-number gutter and a
-//!   suggestion popup driven by the model.
+//! - the egui widgets: [`completing_editor`], a highlighted editor with a line-number gutter and
+//!   a suggestion popup driven by any completion function (also used by the GraphQL query
+//!   editor in `gql_complete.rs`), and [`script_editor`], which plugs the JS model into it.
 
 use crate::theme::icon;
 use std::ops::Range;
@@ -26,12 +27,20 @@ use crate::theme;
 
 /// What a suggestion refers to (drives the icon in the popup).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompletionKind {
+pub(crate) enum CompletionKind {
     Function,
     Property,
     Keyword,
     Variable,
     Snippet,
+    /// Field of a GraphQL object/interface type.
+    Field,
+    /// Argument of a GraphQL field or directive, or input object field.
+    Argument,
+    /// GraphQL type name.
+    Type,
+    /// Enum value (or boolean literal).
+    EnumValue,
 }
 
 impl CompletionKind {
@@ -42,13 +51,17 @@ impl CompletionKind {
             CompletionKind::Keyword => icon::TEXT_T,
             CompletionKind::Variable => icon::CURRENCY_DOLLAR,
             CompletionKind::Snippet => icon::PENCIL_SIMPLE,
+            CompletionKind::Field => icon::TREE_STRUCTURE,
+            CompletionKind::Argument => icon::BRACKETS_ROUND,
+            CompletionKind::Type => icon::SHAPES,
+            CompletionKind::EnumValue => icon::LIST_NUMBERS,
         }
     }
 }
 
 /// One suggestion.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Candidate {
+pub(crate) struct Candidate {
     /// Text shown (and matched against the typed prefix).
     pub label: String,
     pub kind: CompletionKind,
@@ -64,7 +77,7 @@ pub struct Candidate {
 
 /// Result of [`complete`]: the char range to replace and the matching candidates.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Completion {
+pub(crate) struct Completion {
     /// Char range (not bytes) replaced on insertion: the word around the cursor.
     pub range: Range<usize>,
     pub items: Vec<Candidate>,
@@ -626,7 +639,7 @@ fn var_candidates(scopes: Option<&VarScopes>, with_dynamic: bool, suffix: &str) 
 /// Keep candidates matching `prefix` (case-insensitive): exact matches first, then prefix
 /// matches, then substring matches, each group in table order. A lone exact match is dropped
 /// (nothing left to complete).
-fn filter(items: Vec<Candidate>, prefix: &str) -> Vec<Candidate> {
+pub(crate) fn filter(items: Vec<Candidate>, prefix: &str) -> Vec<Candidate> {
     let p = prefix.to_lowercase();
     let (mut exact, mut starts, mut contains) = (Vec::new(), Vec::new(), Vec::new());
     for c in items {
@@ -714,7 +727,7 @@ fn complete_in_string(chars: &[char], cursor: usize, start: usize, scopes: Optio
 /// `manual` is true for an explicit request (Ctrl+Space): then an empty prefix at top level
 /// lists everything. Returns `None` where nothing can be completed (comments, numbers, unknown
 /// objects, ...). The returned items may be empty when nothing matches the typed prefix.
-pub fn complete(text: &str, cursor: usize, scopes: Option<&VarScopes>, manual: bool) -> Option<Completion> {
+pub(crate) fn complete(text: &str, cursor: usize, scopes: Option<&VarScopes>, manual: bool) -> Option<Completion> {
     let chars: Vec<char> = text.chars().collect();
     let cursor = cursor.min(chars.len());
     match lex_state(&chars, cursor) {
@@ -768,7 +781,7 @@ pub fn complete(text: &str, cursor: usize, scopes: Option<&VarScopes>, manual: b
 
 /// Replace `range` (chars) of `text` with the candidate and return the new cursor (char index).
 /// Multi-line insertions are re-indented to the indentation of the current line.
-pub fn apply(text: &mut String, range: Range<usize>, cand: &Candidate) -> usize {
+pub(crate) fn apply(text: &mut String, range: Range<usize>, cand: &Candidate) -> usize {
     let byte_at = |text: &str, ci: usize| text.char_indices().nth(ci).map_or(text.len(), |(b, _)| b);
     let b0 = byte_at(text, range.start);
     let b1 = byte_at(text, range.end.max(range.start));
@@ -820,6 +833,11 @@ fn set_cursor(ctx: &egui::Context, id: egui::Id, idx: usize) {
     st.store(ctx, id);
 }
 
+/// Does typing `c` open the popup in a JS script?
+fn js_opens_on(_text: &str, _cursor: usize, c: char) -> bool {
+    is_ident(c) || matches!(c, '.' | '"' | '\'' | '{' | '-')
+}
+
 /// Code editor for pre-request/test scripts: highlighting, line numbers and suggestions for the
 /// `pm.*` API, `console`, JS keywords and variable names (inside `pm.*.get("…")`).
 // Wired into the request/folder script panes by `editor.rs`; allowed until every caller uses it.
@@ -831,7 +849,34 @@ pub fn script_editor(
     scopes: Option<&VarScopes>,
     rows: usize,
 ) -> egui::Response {
-    let p = theme::pal(ui);
+    let complete_js = |text: &str, cursor: usize, manual: bool| complete(text, cursor, scopes, manual);
+    completing_editor(ui, id, code, Lang::JavaScript, scopes, rows, &complete_js, js_opens_on)
+}
+
+/// Completion function of [`completing_editor`]: `(text, cursor char index, manual)`. `manual`
+/// is true when the user asked for suggestions (Ctrl+Space).
+pub(crate) type CompleteFn<'a> = dyn Fn(&str, usize, bool) -> Option<Completion> + 'a;
+
+/// Auto-open trigger of [`completing_editor`]: `(text, cursor char index, typed char)`, called
+/// after the char was inserted. Returning false closes the popup. A typed newline is reported
+/// as `'\n'`.
+pub(crate) type OpensOnFn = fn(&str, usize, char) -> bool;
+
+/// Highlighted, line-numbered code editor (same look as [`crate::widgets::code_editor`]) with a
+/// suggestion popup under the caret. `complete` computes the suggestions at the cursor and
+/// `opens_on` decides which typed characters open the popup; Ctrl+Space opens it on demand.
+/// Up/Down select, Enter/Tab accept, Escape closes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn completing_editor(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    text: &mut String,
+    lang: Lang,
+    scopes: Option<&VarScopes>,
+    rows: usize,
+    complete: &CompleteFn<'_>,
+    opens_on: OpensOnFn,
+) -> egui::Response {
     let ctx = ui.ctx().clone();
     let edit_id = ui.make_persistent_id(&id);
     let popup_id = edit_id.with("completion");
@@ -843,7 +888,7 @@ pub fn script_editor(
     if focused {
         if pop.open {
             let cur = TextEditState::load(&ctx, edit_id).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index.0);
-            match cur.and_then(|c| complete(code, c, scopes, pop.manual)).filter(|c| !c.items.is_empty()) {
+            match cur.and_then(|c| complete(text, c, pop.manual)).filter(|c| !c.items.is_empty()) {
                 Some(comp) => {
                     let n = comp.items.len();
                     pop.selected = pop.selected.min(n - 1);
@@ -865,7 +910,7 @@ pub fn script_editor(
                         pop.scroll_to_selected = true;
                     }
                     if enter || tab {
-                        let idx = apply(code, comp.range.clone(), &comp.items[pop.selected]);
+                        let idx = apply(text, comp.range.clone(), &comp.items[pop.selected]);
                         set_cursor(&ctx, edit_id, idx);
                         pop.open = false;
                         pop.cursor = Some(idx);
@@ -884,67 +929,40 @@ pub fn script_editor(
         }
     }
 
-    // Editor: boxed frame, line-number gutter in the left margin, JS highlighting.
-    let dark = p.dark;
+    // Editor: boxed frame, line-number gutter on the left, highlighting (as `widgets::code_editor`).
+    let dark = ui.visuals().dark_mode;
     let font = crate::widgets::mono(ui);
     let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
-        let mut job = highlight(buf.as_str(), Lang::JavaScript, dark, font.clone(), scopes);
+        let mut job = highlight(buf.as_str(), lang, dark, font.clone(), scopes);
         job.wrap.max_width = wrap;
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    let lines = code.split('\n').count().max(rows);
-    let digits = lines.to_string().len().max(2) as f32;
-    let gutter_font = FontId::monospace(font.size * 0.9);
-    let char_w = ui.fonts_mut(|f| f.glyph_width(&gutter_font, '0'));
-    let gutter = digits * char_w + 18.0;
-    let stroke = Stroke::new(1.0, if focused { p.border_strong } else { p.border });
+    let gutter_font = gutter_font(ui);
+    let digits = (text.split('\n').count().max(1)).to_string().len().max(2) as f32;
+    let gutter_w = digits * ui.fonts_mut(|f| f.glyph_width(&gutter_font, '0')) + 18.0;
     let out = theme::boxed(ui)
-        .stroke(stroke)
         .show(ui, |ui| {
-            egui::TextEdit::multiline(code)
-                .id(edit_id)
-                .code_editor()
-                .desired_rows(rows)
-                .desired_width(f32::INFINITY)
-                .lock_focus(true)
-                .event_filter(editor_filter(pop.open))
-                .frame(egui::Frame::NONE.inner_margin(Margin { left: gutter as i8, right: 6, top: 6, bottom: 6 }))
-                .layouter(&mut layouter)
-                .show(ui)
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let (gutter, _) = ui.allocate_exact_size(vec2(gutter_w, 1.0), Sense::hover());
+                let out = egui::TextEdit::multiline(text)
+                    .id(edit_id)
+                    .code_editor()
+                    .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(4, 6)))
+                    .desired_rows(rows)
+                    .desired_width(f32::INFINITY)
+                    .lock_focus(true)
+                    .event_filter(editor_filter(pop.open))
+                    .layouter(&mut layouter)
+                    .show(ui);
+                paint_gutter(ui, &out.galley, out.galley_pos, gutter, out.text_clip_rect, &gutter_font);
+                out
+            })
+            .inner
         })
         .inner;
     let mut response = out.response.response.clone();
     let has_focus = response.has_focus();
-
-    // Gutter: line numbers aligned with the first visual row of every logical line.
-    {
-        let painter = ui.painter_at(response.rect);
-        let gx = response.rect.left() + gutter - 6.0;
-        painter.vline(gx + 1.0, response.rect.y_range(), Stroke::new(1.0, p.border));
-        let cursor_line = out
-            .cursor_range
-            .filter(|_| has_focus)
-            .map(|r| code.chars().take(r.primary.index.0).filter(|&c| c == '\n').count());
-        let mut line = 0usize;
-        let mut first = true;
-        for row in &out.galley.rows {
-            if first {
-                let y = out.galley_pos.y + row.rect().center().y;
-                let color = if Some(line) == cursor_line { p.text_muted } else { p.text_faint };
-                painter.text(
-                    egui::pos2(gx - 6.0, y),
-                    Align2::RIGHT_CENTER,
-                    (line + 1).to_string(),
-                    gutter_font.clone(),
-                    color,
-                );
-            }
-            first = row.ends_with_newline;
-            if row.ends_with_newline {
-                line += 1;
-            }
-        }
-    }
 
     // Open / close the popup from what happened this frame.
     let cursor = out.cursor_range.map(|r| r.primary.index.0);
@@ -958,8 +976,10 @@ pub fn script_editor(
                 })
                 .collect()
         });
-        match typed.chars().last() {
-            Some(c) if is_ident(c) || matches!(c, '.' | '"' | '\'' | '{' | '-') => {
+        // Enter inserts a newline through a key event, not a text event.
+        let last = typed.chars().last().or_else(|| ui.input(|i| i.key_pressed(Key::Enter)).then_some('\n'));
+        match (last, cursor) {
+            (Some(c), Some(cur)) if opens_on(text, cur, c) => {
                 if !pop.open {
                     pop.manual = false;
                 }
@@ -967,8 +987,8 @@ pub fn script_editor(
                 pop.selected = 0;
                 pop.scroll_to_selected = true;
             }
-            Some(_) => pop.open = false,
-            None => {} // Deletion or paste: keep the current state.
+            (Some(_), _) => pop.open = false,
+            (None, _) => {} // Deletion or paste: keep the current state.
         }
     } else if !accepted && cursor.is_some() && cursor != pop.cursor {
         // Cursor moved by mouse/keys without typing: the word context changed.
@@ -986,7 +1006,7 @@ pub fn script_editor(
     let mut clicked: Option<(Range<usize>, Candidate)> = None;
     pop.rect = None;
     if pop.open {
-        let comp = pop.cursor.and_then(|c| complete(code, c, scopes, pop.manual)).filter(|c| !c.items.is_empty());
+        let comp = pop.cursor.and_then(|c| complete(text, c, pop.manual)).filter(|c| !c.items.is_empty());
         match comp {
             None => pop.open = false,
             Some(comp) => {
@@ -1012,7 +1032,7 @@ pub fn script_editor(
         }
     }
     if let Some((range, cand)) = clicked {
-        let idx = apply(code, range, &cand);
+        let idx = apply(text, range, &cand);
         set_cursor(&ctx, edit_id, idx);
         ctx.memory_mut(|m| m.request_focus(edit_id));
         pop.open = false;
@@ -1029,6 +1049,42 @@ pub fn script_editor(
     ctx.memory_mut(|m| m.set_focus_lock_filter(edit_id, editor_filter(pop.open)));
     ctx.data_mut(|d| d.insert_temp(popup_id, pop));
     response
+}
+
+/// Line-number font, as in `widgets::code_editor`.
+fn gutter_font(ui: &Ui) -> FontId {
+    let m = crate::widgets::mono(ui);
+    FontId::new((m.size - 1.0).max(9.0), m.family)
+}
+
+/// Right-aligned line numbers next to each logical line of `galley` (mirrors the private
+/// gutter painter of `widgets::code_editor` so both editors look the same).
+fn paint_gutter(ui: &Ui, galley: &egui::Galley, galley_pos: egui::Pos2, gutter: Rect, clip: Rect, font: &FontId) {
+    let p = theme::pal(ui);
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip.expand2(vec2(gutter.width() + 8.0, 0.0))));
+    let mut line = 1usize;
+    let mut starts_line = true;
+    for row in &galley.rows {
+        let r = row.rect();
+        let top = galley_pos.y + r.top();
+        let bottom = galley_pos.y + r.bottom();
+        if starts_line {
+            if bottom >= clip.top() && top <= clip.bottom() {
+                painter.text(
+                    egui::pos2(gutter.right() - 8.0, (top + bottom) / 2.0),
+                    Align2::RIGHT_CENTER,
+                    line.to_string(),
+                    font.clone(),
+                    p.text_faint,
+                );
+            }
+            line += 1;
+        }
+        if top > clip.bottom() {
+            break;
+        }
+        starts_line = row.ends_with_newline;
+    }
 }
 
 /// The suggestion list; returns the index of a clicked row.
@@ -1050,11 +1106,11 @@ fn popup_list(ui: &mut Ui, comp: &Completion, selected: usize, scroll: bool) -> 
                 painter.rect_filled(rect, 3.0, p.hover);
             }
             let icon_color = match item.kind {
-                CompletionKind::Function => p.info,
-                CompletionKind::Property => p.warning,
-                CompletionKind::Keyword => p.text_muted,
-                CompletionKind::Variable => p.success,
-                CompletionKind::Snippet => p.text_muted,
+                CompletionKind::Function | CompletionKind::Argument => p.info,
+                CompletionKind::Property | CompletionKind::Field => p.warning,
+                CompletionKind::Keyword | CompletionKind::Snippet => p.text_muted,
+                CompletionKind::Variable | CompletionKind::EnumValue => p.success,
+                CompletionKind::Type => p.accent,
             };
             let cy = rect.center().y;
             painter.text(
