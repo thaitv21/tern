@@ -15,6 +15,10 @@ use uuid::Uuid;
 
 const ROW_H: f32 = 28.0;
 const INDENT: f32 = 14.0;
+/// Height of a [`faint_row`] (fixed so the tree can be virtualized).
+const FAINT_ROW_H: f32 = 24.0;
+/// Height of a [`group_header`] (8 + horizontal row of `interact_size.y` 26 + 2).
+const GROUP_HEADER_H: f32 = 36.0;
 
 #[derive(Debug, Clone)]
 pub enum SideAction {
@@ -325,8 +329,8 @@ fn open_id(item: Uuid) -> Id {
     Id::unique(("sidebar-open", item))
 }
 
-fn is_open(ui: &Ui, item: Uuid) -> bool {
-    ui.ctx().data_mut(|d| d.get_persisted::<bool>(open_id(item))).unwrap_or(false)
+fn is_open_ctx(ctx: &egui::Context, item: Uuid) -> bool {
+    ctx.data_mut(|d| d.get_persisted::<bool>(open_id(item))).unwrap_or(false)
 }
 
 fn set_open(ctx: &egui::Context, item: Uuid, open: bool) {
@@ -364,67 +368,282 @@ fn no_results(ui: &mut Ui, filter: &str) {
 // ---------------------------------------------------------------------------------------------
 // Collections
 
-fn item_matches(item: &Item, f: &str) -> bool {
-    match item {
-        Item::Request(r) => r.name.to_lowercase().contains(f) || r.kind.target().to_lowercase().contains(f),
-        Item::Folder(fd) => fd.name.to_lowercase().contains(f) || fd.items.iter().any(|i| item_matches(i, f)),
+/// Case-insensitive substring test; `f` is already lowercase and non-empty.
+fn name_matches(name: &str, f: &str) -> bool {
+    name.to_lowercase().contains(f)
+}
+
+fn request_matches(r: &Request, f: &str) -> bool {
+    name_matches(&r.name, f) || name_matches(&r.kind.target(), f)
+}
+
+/// One visible row of the collections tree. Holds only references and small values, so the whole
+/// (open, filtered) tree can be flattened every frame for a few microseconds.
+#[derive(Clone, Copy)]
+enum TreeRow<'a> {
+    Collection {
+        c: &'a Collection,
+        open: bool,
+        filtering: bool,
+    },
+    Folder {
+        cid: Uuid,
+        fd: &'a Folder,
+        depth: usize,
+        open: bool,
+        filtering: bool,
+    },
+    Request {
+        cid: Uuid,
+        r: &'a Request,
+        depth: usize,
+    },
+    /// "This collection/folder is empty." hint.
+    Empty {
+        cid: Uuid,
+        folder: Option<Uuid>,
+        indent: f32,
+    },
+}
+
+impl TreeRow<'_> {
+    fn height(&self) -> f32 {
+        match self {
+            TreeRow::Empty { .. } => FAINT_ROW_H,
+            _ => ROW_H,
+        }
+    }
+
+    /// Id of the collection / folder / request drawn by this row.
+    fn item_id(&self) -> Option<Uuid> {
+        match self {
+            TreeRow::Collection { c, .. } => Some(c.id),
+            TreeRow::Folder { fd, .. } => Some(fd.id),
+            TreeRow::Request { r, .. } => Some(r.id),
+            TreeRow::Empty { .. } => None,
+        }
+    }
+
+    /// Stable id salt of the row's scope (keeps widget ids independent of the scroll position).
+    fn salt(&self) -> egui::IdSalt {
+        match self {
+            TreeRow::Empty { cid, folder, .. } => egui::IdSalt::new(("sidebar-empty", cid, folder)),
+            _ => egui::IdSalt::new(("sidebar-row", self.item_id())),
+        }
     }
 }
 
-fn collection_matches(c: &Collection, f: &str) -> bool {
-    f.is_empty() || c.name.to_lowercase().contains(f) || c.items.iter().any(|i| item_matches(i, f))
+/// Flattens `items` into `out`, honouring open/closed state and the (lowercase) filter.
+/// An empty `filter` shows everything; when a container's own name matches, its whole contents
+/// are listed (see [`child_filter`]).
+fn flatten_items<'a>(
+    ctx: &egui::Context,
+    cid: Uuid,
+    items: &'a [Item],
+    depth: usize,
+    filter: &str,
+    out: &mut Vec<TreeRow<'a>>,
+) {
+    let filtering = !filter.is_empty();
+    for item in items {
+        match item {
+            Item::Request(r) => {
+                if !filtering || request_matches(r, filter) {
+                    out.push(TreeRow::Request { cid, r, depth });
+                }
+            }
+            Item::Folder(fd) => {
+                let open = filtering || is_open_ctx(ctx, fd.id);
+                let mark = out.len();
+                out.push(TreeRow::Folder { cid, fd, depth, open, filtering });
+                let child = child_filter(&fd.name, filter);
+                if open {
+                    flatten_items(ctx, cid, &fd.items, depth + 1, child, out);
+                    if fd.items.is_empty() && child.is_empty() {
+                        out.push(TreeRow::Empty { cid, folder: Some(fd.id), indent: (depth + 1) as f32 * INDENT });
+                    }
+                }
+                // Filtered out: neither the name nor anything inside matches.
+                if !child.is_empty() && out.len() == mark + 1 {
+                    out.truncate(mark);
+                }
+            }
+        }
+    }
+}
+
+/// Flattens the visible collections tree (collections, folders, requests and empty hints).
+fn flatten_tree<'a>(ctx: &egui::Context, collections: &'a [Collection], filter: &str) -> Vec<TreeRow<'a>> {
+    let filtering = !filter.is_empty();
+    let mut out = Vec::with_capacity(if filtering { 64 } else { collections.len() * 8 });
+    for c in collections {
+        let open = filtering || is_open_ctx(ctx, c.id);
+        let mark = out.len();
+        out.push(TreeRow::Collection { c, open, filtering });
+        let child = child_filter(&c.name, filter);
+        if open {
+            flatten_items(ctx, c.id, &c.items, 1, child, &mut out);
+            if c.items.is_empty() && child.is_empty() {
+                out.push(TreeRow::Empty { cid: c.id, folder: None, indent: INDENT });
+            }
+        }
+        if !child.is_empty() && out.len() == mark + 1 {
+            out.truncate(mark);
+        }
+    }
+    out
+}
+
+/// Vertical list of variable-height rows where only the rows intersecting the viewport (plus
+/// `always`, e.g. a row holding keyboard focus) are laid out. `tops` holds the prefix sums of the
+/// row heights (`rows + 1` entries); `pad` is the space above and below the rows.
+fn virtual_rows(
+    ui: &mut Ui,
+    viewport: Rect,
+    pad: (f32, f32),
+    tops: &[f32],
+    always: Option<usize>,
+    salt: impl Fn(usize) -> egui::IdSalt,
+    mut draw: impl FnMut(&mut Ui, usize),
+) {
+    let n = tops.len().saturating_sub(1);
+    ui.set_height(pad.0 + tops[n] + pad.1);
+    let origin = ui.max_rect().top() + pad.0;
+    let x = ui.max_rect().x_range();
+    // `viewport` is relative to the top of the content.
+    let std::ops::Range { start: first, end } = visible_range(tops, viewport.min.y - pad.0, viewport.max.y - pad.0);
+    let mut draw_row = |ui: &mut Ui, i: usize| {
+        let rect = Rect::from_x_y_ranges(x, origin + tops[i]..=origin + tops[i + 1]);
+        ui.scope_builder(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)).id_salt(salt(i)), |ui| {
+            draw(ui, i)
+        });
+    };
+    if let Some(i) = always.filter(|&i| i < first) {
+        draw_row(ui, i);
+    }
+    for i in first..end {
+        draw_row(ui, i);
+    }
+    if let Some(i) = always.filter(|&i| i >= end && i < n) {
+        draw_row(ui, i);
+    }
+}
+
+/// Indices of the rows (given by the prefix sums `tops`) that overlap `vmin..vmax`.
+fn visible_range(tops: &[f32], vmin: f32, vmax: f32) -> std::ops::Range<usize> {
+    let n = tops.len().saturating_sub(1);
+    if n == 0 {
+        return 0..0;
+    }
+    let first = tops[1..].partition_point(|&bottom| bottom <= vmin);
+    let end = tops[..n].partition_point(|&top| top < vmax).max(first);
+    first..end
+}
+
+fn prefix_heights(heights: impl Iterator<Item = f32>) -> Vec<f32> {
+    let mut tops = Vec::with_capacity(heights.size_hint().0 + 1);
+    let mut y = 0.0;
+    tops.push(y);
+    for h in heights {
+        y += h;
+        tops.push(y);
+    }
+    tops
 }
 
 struct TreeCtx<'a> {
     side: &'a mut SidebarState,
     active: Option<TabSource>,
-    filter: String,
 }
 
 fn collections(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
     let active = state.tabs.get(state.active).and_then(|t| t.source);
     let ws = &state.workspace;
     let filter = state.sidebar.filter.trim().to_lowercase();
-    let mut tree = TreeCtx { side: &mut state.sidebar, active, filter };
-    egui::ScrollArea::vertical().id_salt("sidebar-tree").auto_shrink([false, false]).show(ui, |ui| {
+    let scroll = egui::ScrollArea::vertical().id_salt("sidebar-tree").auto_shrink([false, false]);
+    let rows = flatten_tree(ui.ctx(), &ws.collections, &filter);
+    if rows.is_empty() {
+        scroll.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(4.0);
+            if ws.collections.is_empty() {
+                let (create, import) = empty_state(
+                    ui,
+                    "You don't have any collections",
+                    "Collections let you group related requests, making them easier to access and run.",
+                    Some("Create Collection"),
+                    Some("Import"),
+                );
+                if create {
+                    actions.push(SideAction::NewCollection);
+                }
+                if import {
+                    actions.push(SideAction::Import);
+                }
+                return;
+            }
+            no_results(ui, &filter);
+            ui.add_space(12.0);
+        });
+        return;
+    }
+    let tops = prefix_heights(rows.iter().map(TreeRow::height));
+    let renaming = state.sidebar.renaming.as_ref().map(|(id, _)| *id);
+    let always = renaming.and_then(|id| rows.iter().position(|r| r.item_id() == Some(id)));
+    let mut tree = TreeCtx { side: &mut state.sidebar, active };
+    scroll.show_viewport(ui, |ui, viewport| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(4.0);
-        if ws.collections.is_empty() {
-            let (create, import) = empty_state(
-                ui,
-                "You don't have any collections",
-                "Collections let you group related requests, making them easier to access and run.",
-                Some("Create Collection"),
-                Some("Import"),
-            );
-            if create {
-                actions.push(SideAction::NewCollection);
-            }
-            if import {
-                actions.push(SideAction::Import);
-            }
-            return;
-        }
-        let mut shown = 0;
-        for c in &ws.collections {
-            if !collection_matches(c, &tree.filter) {
-                continue;
-            }
-            shown += 1;
-            let env_active = ws.collection_env.get(&c.id).copied();
-            collection_node(ui, c, env_active, &mut tree, actions);
-        }
-        if shown == 0 {
-            no_results(ui, &tree.filter);
-        }
-        ui.add_space(12.0);
+        virtual_rows(
+            ui,
+            viewport,
+            (4.0, 12.0),
+            &tops,
+            always,
+            |i| rows[i].salt(),
+            |ui, i| match rows[i] {
+                TreeRow::Collection { c, open, filtering } => {
+                    let env_active = ws.collection_env.get(&c.id).copied();
+                    collection_row(ui, c, open, filtering, env_active, &mut tree, actions);
+                }
+                TreeRow::Folder { cid, fd, depth, open, filtering } => {
+                    folder_row(ui, cid, fd, depth, open, filtering, &mut tree, actions);
+                }
+                TreeRow::Request { cid, r, depth } => request_row(ui, cid, r, depth, &mut tree, actions),
+                TreeRow::Empty { cid, folder, indent } => empty_row(ui, cid, folder, indent, actions),
+            },
+        );
     });
 }
 
-fn collection_node(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, tree: &mut TreeCtx, actions: &mut Actions) {
+fn empty_row(ui: &mut Ui, cid: Uuid, folder: Option<Uuid>, indent: f32, actions: &mut Actions) {
     let p = pal(ui);
-    let filtering = !tree.filter.is_empty();
-    let open = filtering || is_open(ui, c.id);
+    faint_row(ui, indent, |ui| {
+        let text = if folder.is_some() { "This folder is empty." } else { "This collection is empty." };
+        ui.label(RichText::new(text).size(12.0).color(p.text_faint));
+        if link(ui, "Add a request", p.info).clicked() {
+            actions.push(SideAction::NewRequest(cid, folder, Protocol::Http));
+        }
+    });
+}
+
+/// Lazily formatted tooltip: the text is only built while the tooltip is shown.
+fn hover_text_lazy(resp: Response, text: impl FnOnce() -> String) -> Response {
+    resp.on_hover_ui(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.add(egui::Label::new(text()));
+    })
+}
+
+fn collection_row(
+    ui: &mut Ui,
+    c: &Collection,
+    open: bool,
+    filtering: bool,
+    env_active: Option<Uuid>,
+    tree: &mut TreeCtx,
+    actions: &mut Actions,
+) {
+    let p = pal(ui);
     let side = &mut *tree.side;
     let (resp, renaming) = row(
         ui,
@@ -448,21 +667,6 @@ fn collection_node(ui: &mut Ui, c: &Collection, env_active: Option<Uuid>, tree: 
         } else if resp.clicked() && !filtering {
             set_open(ui.ctx(), c.id, !open);
         }
-    }
-    if !open {
-        return;
-    }
-    let child_filter = child_filter(&c.name, &tree.filter);
-    for item in &c.items {
-        item_node(ui, c.id, item, 1, &child_filter, tree, actions);
-    }
-    if c.items.is_empty() {
-        faint_row(ui, INDENT, |ui| {
-            ui.label(RichText::new("This collection is empty.").size(12.0).color(p.text_faint));
-            if link(ui, "Add a request", p.info).clicked() {
-                actions.push(SideAction::NewRequest(c.id, None, Protocol::Http));
-            }
-        });
     }
 }
 
@@ -568,95 +772,75 @@ fn request_menu(ui: &mut Ui, cid: Uuid, r: &Request, actions: &mut Actions) {
 
 /// Filter applied to the children of a container: empty (show everything) when the container's
 /// own name matches, so searching for a collection or folder lists its whole contents.
-fn child_filter(name: &str, filter: &str) -> String {
-    if filter.is_empty() || name.to_lowercase().contains(filter) { String::new() } else { filter.to_string() }
+fn child_filter<'f>(name: &str, filter: &'f str) -> &'f str {
+    if filter.is_empty() || name_matches(name, filter) { "" } else { filter }
 }
 
-fn item_node(
+fn request_row(ui: &mut Ui, cid: Uuid, r: &Request, depth: usize, tree: &mut TreeCtx, actions: &mut Actions) {
+    let p = pal(ui);
+    let indent = depth as f32 * INDENT;
+    let selected = tree.active.is_some_and(|s| s.request == r.id);
+    let side = &mut *tree.side;
+    let (resp, renaming) = row(
+        ui,
+        actions,
+        RowSpec { id: Id::unique(("sidebar-req", r.id)), indent, selected },
+        |ui, actions| {
+            theme::method_label(ui, &r.kind, 40.0);
+            if rename_in_place(ui, r.id, side, actions) {
+                return true;
+            }
+            name_label(ui, RichText::new(&r.name).color(p.text));
+            false
+        },
+        None,
+        Some(&mut |ui: &mut Ui, actions: &mut Actions| request_menu(ui, cid, r, actions)),
+    );
+    if !renaming {
+        if resp.clicked() {
+            actions.push(SideAction::Open(cid, r.id));
+        }
+        if !r.kind.target().is_empty() {
+            hover_text_lazy(resp, || r.kind.target());
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn folder_row(
     ui: &mut Ui,
     cid: Uuid,
-    item: &Item,
+    fd: &Folder,
     depth: usize,
-    filter: &str,
+    open: bool,
+    filtering: bool,
     tree: &mut TreeCtx,
     actions: &mut Actions,
 ) {
     let p = pal(ui);
-    let filtering = !filter.is_empty();
-    if filtering && !item_matches(item, filter) {
-        return;
-    }
     let indent = depth as f32 * INDENT;
-    match item {
-        Item::Request(r) => {
-            let selected = tree.active.is_some_and(|s| s.request == r.id);
-            let side = &mut *tree.side;
-            let (resp, renaming) = row(
-                ui,
-                actions,
-                RowSpec { id: Id::unique(("sidebar-req", r.id)), indent, selected },
-                |ui, actions| {
-                    theme::method_label(ui, &r.kind, 40.0);
-                    if rename_in_place(ui, r.id, side, actions) {
-                        return true;
-                    }
-                    name_label(ui, RichText::new(&r.name).color(p.text));
-                    false
-                },
-                None,
-                Some(&mut |ui: &mut Ui, actions: &mut Actions| request_menu(ui, cid, r, actions)),
-            );
-            if !renaming {
-                if resp.clicked() {
-                    actions.push(SideAction::Open(cid, r.id));
-                }
-                let target = r.kind.target();
-                if !target.is_empty() {
-                    resp.on_hover_text(target);
-                }
+    let side = &mut *tree.side;
+    let (resp, renaming) = row(
+        ui,
+        actions,
+        RowSpec { id: Id::unique(("sidebar-folder", fd.id)), indent, selected: false },
+        |ui, actions| {
+            glyph(ui, if open { icon::CARET_DOWN } else { icon::CARET_RIGHT }, p.text_muted, 10.0, 12.0);
+            glyph(ui, icon::FOLDER_SIMPLE, p.text_muted, 16.0, 13.0);
+            if rename_in_place(ui, fd.id, side, actions) {
+                return true;
             }
-        }
-        Item::Folder(fd) => {
-            let open = filtering || is_open(ui, fd.id);
-            let side = &mut *tree.side;
-            let (resp, renaming) = row(
-                ui,
-                actions,
-                RowSpec { id: Id::unique(("sidebar-folder", fd.id)), indent, selected: false },
-                |ui, actions| {
-                    glyph(ui, if open { icon::CARET_DOWN } else { icon::CARET_RIGHT }, p.text_muted, 10.0, 12.0);
-                    glyph(ui, icon::FOLDER_SIMPLE, p.text_muted, 16.0, 13.0);
-                    if rename_in_place(ui, fd.id, side, actions) {
-                        return true;
-                    }
-                    name_label(ui, RichText::new(&fd.name).color(p.text));
-                    false
-                },
-                None,
-                Some(&mut |ui: &mut Ui, actions: &mut Actions| folder_menu(ui, cid, fd, actions)),
-            );
-            if !renaming {
-                if resp.double_clicked() {
-                    actions.push(SideAction::EditContainer(cid, Some(fd.id)));
-                } else if resp.clicked() && !filtering {
-                    set_open(ui.ctx(), fd.id, !open);
-                }
-            }
-            if !open {
-                return;
-            }
-            let child_filter = child_filter(&fd.name, filter);
-            for child in &fd.items {
-                item_node(ui, cid, child, depth + 1, &child_filter, tree, actions);
-            }
-            if fd.items.is_empty() {
-                faint_row(ui, indent + INDENT, |ui| {
-                    ui.label(RichText::new("This folder is empty.").size(12.0).color(p.text_faint));
-                    if link(ui, "Add a request", p.info).clicked() {
-                        actions.push(SideAction::NewRequest(cid, Some(fd.id), Protocol::Http));
-                    }
-                });
-            }
+            name_label(ui, RichText::new(&fd.name).color(p.text));
+            false
+        },
+        None,
+        Some(&mut |ui: &mut Ui, actions: &mut Actions| folder_menu(ui, cid, fd, actions)),
+    );
+    if !renaming {
+        if resp.double_clicked() {
+            actions.push(SideAction::EditContainer(cid, Some(fd.id)));
+        } else if resp.clicked() && !filtering {
+            set_open(ui.ctx(), fd.id, !open);
         }
     }
 }
@@ -853,77 +1037,142 @@ fn day_label(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+enum HistRow {
+    /// Day group header.
+    Day(chrono::NaiveDate),
+    /// Index into `History::entries()`.
+    Entry(usize),
+}
+
+/// What the flattened history list was built from: entry count, first/last entry ids (history is
+/// append/remove/clear only, so these change whenever the list does), the filter and today's date.
+type HistKey = (usize, Option<Uuid>, Option<Uuid>, String, chrono::NaiveDate);
+
+/// Flattened (filtered, grouped by day) history list, newest first, cached between frames.
+struct HistRows {
+    key: HistKey,
+    rows: Vec<HistRow>,
+    /// Prefix sums of the row heights (`rows.len() + 1` entries).
+    tops: Vec<f32>,
+}
+
+fn build_history_rows(entries: &[tern_core::history::HistoryEntry], key: HistKey) -> HistRows {
+    let filter = &key.3;
+    let mut rows = Vec::with_capacity(entries.len() + 16);
+    let mut last_day = None;
+    for (i, e) in entries.iter().enumerate().rev() {
+        if !filter.is_empty()
+            && !name_matches(&e.request.kind.target(), filter)
+            && !name_matches(&e.request.name, filter)
+        {
+            continue;
+        }
+        let day = e.at.with_timezone(&Local).date_naive();
+        if last_day != Some(day) {
+            rows.push(HistRow::Day(day));
+            last_day = Some(day);
+        }
+        rows.push(HistRow::Entry(i));
+    }
+    let tops = prefix_heights(rows.iter().map(|r| match r {
+        HistRow::Day(_) => GROUP_HEADER_H,
+        HistRow::Entry(_) => ROW_H,
+    }));
+    HistRows { key, rows, tops }
+}
+
 fn history(ui: &mut Ui, state: &mut AppState, actions: &mut Actions) {
-    let p = pal(ui);
     let filter = state.sidebar.filter.trim().to_lowercase();
     let today = Local::now().date_naive();
-    egui::ScrollArea::vertical().id_salt("sidebar-history").auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let entries = state.history.entries();
-        if entries.is_empty() {
+    let scroll = egui::ScrollArea::vertical().id_salt("sidebar-history").auto_shrink([false, false]);
+    let entries = state.history.entries();
+    if entries.is_empty() {
+        scroll.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(4.0);
             empty_state(ui, "No history yet", "Requests you send will appear here, grouped by day.", None, None);
-            return;
-        }
-        let mut last_day = None;
-        let mut shown = 0;
-        for e in entries.iter().rev() {
-            let target = e.request.kind.target();
-            if !filter.is_empty()
-                && !target.to_lowercase().contains(&filter)
-                && !e.request.name.to_lowercase().contains(&filter)
-            {
-                continue;
-            }
-            shown += 1;
-            let local = e.at.with_timezone(&Local);
-            let day = local.date_naive();
-            if last_day != Some(day) {
-                group_header(ui, &day_label(day, today));
-                last_day = Some(day);
-            }
-            let id = e.id;
-            let time = local.format("%H:%M").to_string();
-            let (resp, _) = row(
-                ui,
-                actions,
-                RowSpec { id: Id::unique(("sidebar-history", id)), indent: 0.0, selected: false },
-                |ui, _| {
-                    theme::method_label(ui, &e.request.kind, 40.0);
-                    let shown_text = if target.is_empty() { e.request.name.clone() } else { target.clone() };
-                    name_label(ui, RichText::new(shown_text).color(p.text));
-                },
-                Some(&mut |ui: &mut Ui, _hovered: bool, _: &mut Actions| {
-                    ui.label(RichText::new(&time).size(11.0).color(p.text_muted));
-                }),
-                Some(&mut |ui: &mut Ui, actions: &mut Actions| {
-                    if menu_item(ui, "Open in new tab") {
-                        actions.push(SideAction::OpenHistory(id));
-                    }
-                    if menu_item(ui, "Save to collection…") {
-                        actions.push(SideAction::SaveHistory(id));
-                    }
-                    ui.separator();
-                    if danger_item(ui, "Delete") {
-                        actions.push(SideAction::DeleteHistory(id));
-                    }
-                }),
-            );
-            let status = match (e.status, &e.error) {
-                (Some(s), _) => format!("{s}"),
-                (None, Some(err)) => format!("Error: {err}"),
-                _ => "No response".into(),
-            };
-            let tip = format!("{}\n{status} · {} ms · {}", target, e.elapsed_ms, local.format("%Y-%m-%d %H:%M:%S"));
-            if resp.on_hover_text(tip).clicked() {
+        });
+        return;
+    }
+    let key: HistKey = (entries.len(), entries.first().map(|e| e.id), entries.last().map(|e| e.id), filter, today);
+    let cache_id = Id::unique("sidebar-history-rows");
+    let cached = ui.ctx().data(|d| d.get_temp::<std::sync::Arc<HistRows>>(cache_id)).filter(|c| c.key == key);
+    let list = cached.unwrap_or_else(|| {
+        let list = std::sync::Arc::new(build_history_rows(entries, key));
+        ui.ctx().data_mut(|d| d.insert_temp(cache_id, list.clone()));
+        list
+    });
+    if list.rows.is_empty() {
+        scroll.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            no_results(ui, &list.key.3);
+            ui.add_space(12.0);
+        });
+        return;
+    }
+    scroll.show_viewport(ui, |ui, viewport| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        virtual_rows(
+            ui,
+            viewport,
+            (0.0, 12.0),
+            &list.tops,
+            None,
+            |i| match list.rows[i] {
+                HistRow::Day(day) => egui::IdSalt::new(("sidebar-history-day", day)),
+                HistRow::Entry(e) => egui::IdSalt::new(("sidebar-history-row", entries[e].id)),
+            },
+            |ui, i| match list.rows[i] {
+                HistRow::Day(day) => group_header(ui, &day_label(day, today)),
+                HistRow::Entry(e) => history_row(ui, &entries[e], actions),
+            },
+        );
+    });
+}
+
+fn history_row(ui: &mut Ui, e: &tern_core::history::HistoryEntry, actions: &mut Actions) {
+    let p = pal(ui);
+    let target = e.request.kind.target();
+    let local = e.at.with_timezone(&Local);
+    let id = e.id;
+    let time = local.format("%H:%M").to_string();
+    let (resp, _) = row(
+        ui,
+        actions,
+        RowSpec { id: Id::unique(("sidebar-history", id)), indent: 0.0, selected: false },
+        |ui, _| {
+            theme::method_label(ui, &e.request.kind, 40.0);
+            let shown_text = if target.is_empty() { e.request.name.as_str() } else { target.as_str() };
+            name_label(ui, RichText::new(shown_text).color(p.text));
+        },
+        Some(&mut |ui: &mut Ui, _hovered: bool, _: &mut Actions| {
+            ui.label(RichText::new(&time).size(11.0).color(p.text_muted));
+        }),
+        Some(&mut |ui: &mut Ui, actions: &mut Actions| {
+            if menu_item(ui, "Open in new tab") {
                 actions.push(SideAction::OpenHistory(id));
             }
-        }
-        if shown == 0 {
-            no_results(ui, &filter);
-        }
-        ui.add_space(12.0);
-    });
+            if menu_item(ui, "Save to collection…") {
+                actions.push(SideAction::SaveHistory(id));
+            }
+            ui.separator();
+            if danger_item(ui, "Delete") {
+                actions.push(SideAction::DeleteHistory(id));
+            }
+        }),
+    );
+    let tip = || {
+        let status = match (e.status, &e.error) {
+            (Some(s), _) => format!("{s}"),
+            (None, Some(err)) => format!("Error: {err}"),
+            _ => "No response".into(),
+        };
+        format!("{}\n{status} · {} ms · {}", target, e.elapsed_ms, local.format("%Y-%m-%d %H:%M:%S"))
+    };
+    if hover_text_lazy(resp, tip).clicked() {
+        actions.push(SideAction::OpenHistory(id));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1035,5 +1284,444 @@ pub fn apply(state: &mut AppState, actions: Vec<SideAction>) {
             }
             SideAction::DeleteCollectionEnv(cid, eid) => state.delete_collection_env(cid, eid),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs one pass with the app theme and returns the height taken by `add`.
+    fn measured_height(mut add: impl FnMut(&mut Ui)) -> f32 {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, &tern_core::settings::Settings::default());
+        let mut h = 0.0;
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let top = ui.cursor().top();
+                add(ui);
+                h = ui.cursor().top() - top;
+            });
+            out.textures_delta.clear();
+        }
+        h
+    }
+
+    #[test]
+    fn fixed_row_heights_match_layout() {
+        assert_eq!(measured_height(|ui| group_header(ui, "Today")), GROUP_HEADER_H);
+        assert_eq!(
+            measured_height(|ui| faint_row(ui, INDENT, |ui| {
+                ui.label(RichText::new("This folder is empty.").size(12.0));
+                link(ui, "Add a request", Color32::WHITE);
+            })),
+            FAINT_ROW_H
+        );
+        assert_eq!(
+            measured_height(|ui| {
+                let mut actions = vec![];
+                row(
+                    ui,
+                    &mut actions,
+                    RowSpec { id: Id::unique("r"), indent: 0.0, selected: false },
+                    |ui, _| name_label(ui, RichText::new("Request")),
+                    None,
+                    None,
+                );
+            }),
+            ROW_H
+        );
+    }
+
+    fn request(name: &str, url: &str) -> Item {
+        let mut kind = Protocol::Http.new_kind();
+        if let RequestKind::Http(h) = &mut kind {
+            h.url = url.into();
+        }
+        Item::Request(Request::new(name.to_string(), kind))
+    }
+
+    fn folder(name: &str, items: Vec<Item>) -> Item {
+        Item::Folder(Folder { name: name.into(), items, ..Default::default() })
+    }
+
+    fn labels(rows: &[TreeRow]) -> Vec<String> {
+        rows.iter()
+            .map(|r| match r {
+                TreeRow::Collection { c, .. } => format!("C {}", c.name),
+                TreeRow::Folder { fd, depth, .. } => format!("{depth}F {}", fd.name),
+                TreeRow::Request { r, depth, .. } => format!("{depth}R {}", r.name),
+                TreeRow::Empty { folder, .. } => format!("empty {}", folder.is_some()),
+            })
+            .collect()
+    }
+
+    fn sample() -> Vec<Collection> {
+        let users = Collection {
+            name: "Users".into(),
+            items: vec![
+                request("List users", "https://api/users"),
+                folder("Admin", vec![request("Ban", "https://api/ban"), folder("Deep", vec![])]),
+                folder("Empty", vec![]),
+            ],
+            ..Default::default()
+        };
+        let orders = Collection {
+            name: "Orders".into(),
+            items: vec![request("Create order", "https://api/orders")],
+            ..Default::default()
+        };
+        let blank = Collection { name: "Blank".into(), ..Default::default() };
+        vec![users, orders, blank]
+    }
+
+    #[test]
+    fn flatten_respects_open_state() {
+        let ctx = egui::Context::default();
+        let cols = sample();
+        assert_eq!(labels(&flatten_tree(&ctx, &cols, "")), ["C Users", "C Orders", "C Blank"]);
+        set_open(&ctx, cols[0].id, true);
+        set_open(&ctx, cols[2].id, true);
+        let Item::Folder(admin) = &cols[0].items[1] else { unreachable!() };
+        set_open(&ctx, admin.id, true);
+        assert_eq!(
+            labels(&flatten_tree(&ctx, &cols, "")),
+            [
+                "C Users",
+                "1R List users",
+                "1F Admin",
+                "2R Ban",
+                "2F Deep",
+                "1F Empty",
+                "C Orders",
+                "C Blank",
+                "empty false"
+            ]
+        );
+    }
+
+    #[test]
+    fn flatten_filters_like_before() {
+        let ctx = egui::Context::default();
+        let cols = sample();
+        // Request name match: ancestors shown (forced open), siblings hidden.
+        assert_eq!(labels(&flatten_tree(&ctx, &cols, "ban")), ["C Users", "1F Admin", "2R Ban"]);
+        // URL match.
+        assert_eq!(labels(&flatten_tree(&ctx, &cols, "/orders")), ["C Orders", "1R Create order"]);
+        // Folder name match lists its contents (nested folders use their own open state).
+        assert_eq!(labels(&flatten_tree(&ctx, &cols, "admin")), ["C Users", "1F Admin", "2R Ban", "2F Deep"]);
+        // Empty container whose name matches shows the empty hint.
+        assert_eq!(labels(&flatten_tree(&ctx, &cols, "empty")), ["C Users", "1F Empty", "empty true"]);
+        assert_eq!(labels(&flatten_tree(&ctx, &cols, "blank")), ["C Blank", "empty false"]);
+        assert!(flatten_tree(&ctx, &cols, "nothing").is_empty());
+    }
+
+    #[test]
+    fn prefix_heights_sum() {
+        assert_eq!(prefix_heights([28.0, 24.0, 28.0].into_iter()), [0.0, 28.0, 52.0, 80.0]);
+    }
+
+    #[test]
+    fn visible_range_edges() {
+        let tops = prefix_heights([28.0, 24.0, 28.0, 28.0].into_iter()); // 0 28 52 80 108
+        // Whole list visible.
+        assert_eq!(visible_range(&tops, 0.0, 500.0), 0..4);
+        // A row touching the viewport edge only at a boundary is not visible.
+        assert_eq!(visible_range(&tops, 28.0, 52.0), 1..2);
+        // Partial rows at both ends are included.
+        assert_eq!(visible_range(&tops, 27.0, 53.0), 0..3);
+        // First and last rows.
+        assert_eq!(visible_range(&tops, -10.0, 1.0), 0..1);
+        assert_eq!(visible_range(&tops, 107.0, 400.0), 3..4);
+        // Viewport entirely above or below the content (e.g. right after collapsing a big
+        // collection while scrolled down): nothing to draw, never an inverted range.
+        assert_eq!(visible_range(&tops, -100.0, -1.0), 0..0);
+        assert_eq!(visible_range(&tops, 200.0, 300.0), 4..4);
+        assert_eq!(visible_range(&[0.0], 0.0, 100.0), 0..0);
+        assert_eq!(visible_range(&[], 0.0, 100.0), 0..0);
+    }
+
+    /// The pre-virtualization tree walk (recursive `item_matches` at every level), kept as an
+    /// oracle for [`flatten_tree`].
+    fn reference_tree(ctx: &egui::Context, cols: &[Collection], filter: &str) -> Vec<String> {
+        fn item_matches(item: &Item, f: &str) -> bool {
+            match item {
+                Item::Request(r) => r.name.to_lowercase().contains(f) || r.kind.target().to_lowercase().contains(f),
+                Item::Folder(fd) => fd.name.to_lowercase().contains(f) || fd.items.iter().any(|i| item_matches(i, f)),
+            }
+        }
+        fn child(name: &str, f: &str) -> String {
+            if f.is_empty() || name.to_lowercase().contains(f) { String::new() } else { f.to_string() }
+        }
+        fn item(ctx: &egui::Context, it: &Item, depth: usize, f: &str, out: &mut Vec<String>) {
+            if !f.is_empty() && !item_matches(it, f) {
+                return;
+            }
+            match it {
+                Item::Request(r) => out.push(format!("{depth}R {}", r.name)),
+                Item::Folder(fd) => {
+                    out.push(format!("{depth}F {}", fd.name));
+                    if f.is_empty() && !is_open_ctx(ctx, fd.id) {
+                        return;
+                    }
+                    let cf = child(&fd.name, f);
+                    for c in &fd.items {
+                        item(ctx, c, depth + 1, &cf, out);
+                    }
+                    if fd.items.is_empty() {
+                        out.push("empty true".into());
+                    }
+                }
+            }
+        }
+        let mut out = vec![];
+        for c in cols {
+            let f = filter;
+            if !(f.is_empty() || c.name.to_lowercase().contains(f) || c.items.iter().any(|i| item_matches(i, f))) {
+                continue;
+            }
+            out.push(format!("C {}", c.name));
+            if f.is_empty() && !is_open_ctx(ctx, c.id) {
+                continue;
+            }
+            let cf = child(&c.name, f);
+            for it in &c.items {
+                item(ctx, it, 1, &cf, &mut out);
+            }
+            if c.items.is_empty() {
+                out.push("empty false".into());
+            }
+        }
+        out
+    }
+
+    /// Deterministic pseudo-random tree: nested folders, empty containers, shared name parts.
+    fn generated(seed: u64) -> Vec<Collection> {
+        let mut s = seed;
+        let mut next = move |n: u64| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) % n
+        };
+        let words = ["user", "order", "Admin", "list", "PAY", "ment", "x"];
+        fn items(next: &mut dyn FnMut(u64) -> u64, words: &[&str], depth: usize) -> Vec<Item> {
+            let n = next(5);
+            (0..n)
+                .map(|i| {
+                    let name = format!("{}{} {i}", words[next(7) as usize], words[next(7) as usize]);
+                    if depth < 3 && next(3) == 0 {
+                        folder(&name, items(next, words, depth + 1))
+                    } else {
+                        request(&name, &format!("https://api/{}/{i}", words[next(7) as usize]))
+                    }
+                })
+                .collect()
+        }
+        (0..6)
+            .map(|i| Collection {
+                name: format!("{} col {i}", words[next(7) as usize]),
+                items: items(&mut next, &words, 0),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    fn each_container(items: &[Item], f: &mut impl FnMut(Uuid)) {
+        for it in items {
+            if let Item::Folder(fd) = it {
+                f(fd.id);
+                each_container(&fd.items, f);
+            }
+        }
+    }
+
+    #[test]
+    fn flatten_matches_previous_tree_walk() {
+        for seed in 0..40u64 {
+            let cols = generated(seed);
+            let ctx = egui::Context::default();
+            // Open roughly two thirds of the containers.
+            let mut k = seed;
+            let mut toggle = |id: Uuid| {
+                k = k.wrapping_add(1);
+                set_open(&ctx, id, k % 3 != 0);
+            };
+            for c in &cols {
+                toggle(c.id);
+                each_container(&c.items, &mut toggle);
+            }
+            for filter in ["", "user", "admin", "pay", "ment", "api/x", "col 1", "1", "zzz"] {
+                let got = labels(&flatten_tree(&ctx, &cols, filter));
+                assert_eq!(got, reference_tree(&ctx, &cols, filter), "seed {seed}, filter {filter:?}");
+            }
+        }
+    }
+
+    /// One frame of a 100 px high scrolled list of `n` rows (row `i` is 24 px if `i % 3 == 2`, else
+    /// 28 px) drawn with [`virtual_rows`]. Row `rename` holds a text field. Returns the drawn and
+    /// the clicked row indices.
+    fn list_frame(
+        ctx: &egui::Context,
+        input: egui::RawInput,
+        offset: f32,
+        rename: Option<usize>,
+        buf: &mut String,
+    ) -> (Vec<usize>, Vec<usize>) {
+        let tops = prefix_heights((0..60).map(|i| if i % 3 == 2 { FAINT_ROW_H } else { ROW_H }));
+        let (mut drawn, mut clicked) = (vec![], vec![]);
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("list")
+                .max_height(100.0)
+                .vertical_scroll_offset(offset)
+                .auto_shrink([false, false])
+                .show_viewport(ui, |ui, viewport| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    virtual_rows(
+                        ui,
+                        viewport,
+                        (4.0, 12.0),
+                        &tops,
+                        rename,
+                        |i| egui::IdSalt::new(("row", i)),
+                        |ui, i| {
+                            drawn.push(i);
+                            if rename == Some(i) {
+                                ui.add(egui::TextEdit::singleline(buf).id(Id::unique("rename")));
+                            }
+                            let h = tops[i + 1] - tops[i];
+                            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+                            if ui.interact(rect, Id::unique(("click", i)), Sense::click()).clicked() {
+                                clicked.push(i);
+                            }
+                        },
+                    );
+                });
+        });
+        out.textures_delta.clear();
+        (drawn, clicked)
+    }
+
+    #[test]
+    fn virtual_rows_draw_and_hit_the_right_rows() {
+        let ctx = egui::Context::default();
+        let mut buf = String::new();
+        // Rows: 0..28 28..56 56..80 80..108 108..136 ...; content starts 4 px below the top.
+        // Offset 50 shows content y 46..146, i.e. rows 1 (28..56) through 5 (136..164).
+        let (drawn, _) = list_frame(&ctx, Default::default(), 50.0, None, &mut buf);
+        assert_eq!(drawn, [1, 2, 3, 4, 5]);
+        // Screen y 45 is content y 83..91 (row 3, 80..108) whatever the panel margin (0..8); click it.
+        let pos = pos2(20.0, 45.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let input = |events| egui::RawInput { events, ..Default::default() };
+        list_frame(&ctx, input(vec![egui::Event::PointerMoved(pos)]), 50.0, None, &mut buf);
+        list_frame(&ctx, input(vec![press(true)]), 50.0, None, &mut buf);
+        let (_, clicked) = list_frame(&ctx, input(vec![press(false)]), 50.0, None, &mut buf);
+        assert_eq!(clicked, [3]);
+    }
+
+    #[test]
+    fn off_screen_rename_row_keeps_focus() {
+        let ctx = egui::Context::default();
+        let mut buf = String::from("New Request");
+        let rename = Id::unique("rename");
+        // Row 40 is far below the viewport; it is still drawn (once) and can take focus.
+        let (drawn, _) = list_frame(&ctx, Default::default(), 0.0, Some(40), &mut buf);
+        assert_eq!(drawn.iter().filter(|&&i| i == 40).count(), 1);
+        ctx.memory_mut(|m| m.request_focus(rename));
+        for _ in 0..3 {
+            list_frame(&ctx, Default::default(), 0.0, Some(40), &mut buf);
+        }
+        assert!(ctx.memory(|m| m.has_focus(rename)));
+        // Above the viewport too.
+        for _ in 0..3 {
+            let (drawn, _) = list_frame(&ctx, Default::default(), 1000.0, Some(2), &mut buf);
+            assert_eq!(drawn.iter().filter(|&&i| i == 2).count(), 1);
+        }
+        assert!(ctx.memory(|m| m.has_focus(rename)));
+    }
+
+    fn entry(name: &str, url: &str, at: chrono::DateTime<chrono::Utc>) -> tern_core::history::HistoryEntry {
+        let Item::Request(r) = request(name, url) else { unreachable!() };
+        let mut e = tern_core::history::HistoryEntry::new(r);
+        e.at = at;
+        e
+    }
+
+    fn hist_key(entries: &[tern_core::history::HistoryEntry], filter: &str, today: chrono::NaiveDate) -> HistKey {
+        (entries.len(), entries.first().map(|e| e.id), entries.last().map(|e| e.id), filter.into(), today)
+    }
+
+    #[test]
+    fn history_rows_grouped_newest_first() {
+        let now = Local::now();
+        let today = now.date_naive();
+        let at = |days: i64| (now - chrono::Duration::days(days)).with_timezone(&chrono::Utc);
+        // Stored oldest first, like `History::entries()`.
+        let entries = vec![
+            entry("Old", "https://api/old", at(3)),
+            entry("Get user", "https://api/user", at(1)),
+            entry("List users", "https://api/users", at(0)),
+            entry("Order", "https://api/order", at(0)),
+        ];
+        let list = build_history_rows(&entries, hist_key(&entries, "", today));
+        let shape: Vec<String> = list
+            .rows
+            .iter()
+            .map(|r| match r {
+                HistRow::Day(d) => day_label(*d, today),
+                HistRow::Entry(i) => entries[*i].request.name.clone(),
+            })
+            .collect();
+        let day3 = day_label(at(3).with_timezone(&Local).date_naive(), today);
+        assert_eq!(shape, ["Today", "Order", "List users", "Yesterday", "Get user", &day3, "Old"]);
+        assert_eq!(list.tops.len(), list.rows.len() + 1);
+        assert_eq!(*list.tops.last().unwrap(), 3.0 * GROUP_HEADER_H + 4.0 * ROW_H);
+
+        // Filter on URL or name; empty day groups disappear.
+        let list = build_history_rows(&entries, hist_key(&entries, "user", today));
+        let names: Vec<usize> =
+            list.rows.iter().filter_map(|r| if let HistRow::Entry(i) = r { Some(*i) } else { None }).collect();
+        assert_eq!(names, [2, 1]);
+        assert_eq!(list.rows.iter().filter(|r| matches!(r, HistRow::Day(_))).count(), 2);
+        assert!(build_history_rows(&entries, hist_key(&entries, "nothing", today)).rows.is_empty());
+    }
+
+    #[test]
+    fn history_key_changes_with_every_history_mutation() {
+        use tern_core::history::History;
+        let today = Local::now().date_naive();
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = History::open(dir.path());
+        let mut keys = vec![hist_key(h.entries(), "", today)];
+        let mut push = |h: &History| {
+            let k = hist_key(h.entries(), "", today);
+            assert!(!keys.contains(&k), "history changed but the cache key did not");
+            keys.push(k);
+        };
+        let now = chrono::Utc::now();
+        for i in 0..4 {
+            h.append(entry(&format!("r{i}"), "https://api", now)).unwrap();
+            push(&h);
+        }
+        // Remove from the middle, the front and the back.
+        let ids: Vec<Uuid> = h.entries().iter().map(|e| e.id).collect();
+        h.remove(ids[1]).unwrap();
+        push(&h);
+        // Remove + append in the same frame keeps the count but changes the last id.
+        h.remove(ids[3]).unwrap();
+        h.append(entry("r4", "https://api", now)).unwrap();
+        push(&h);
+        h.remove(ids[0]).unwrap();
+        h.append(entry("r5", "https://api", now)).unwrap();
+        push(&h);
+        h.clear().unwrap();
+        assert_eq!(hist_key(h.entries(), "", today).0, 0);
     }
 }

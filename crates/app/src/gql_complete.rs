@@ -10,6 +10,7 @@
 use crate::completion::{Candidate, Completion, CompletionKind, completing_editor, filter};
 use crate::highlight::Lang;
 use egui::Ui;
+use std::sync::Arc;
 use tern_core::vars::VarScopes;
 use tern_protocols::graphql::{GqlField, GqlType, GraphQlSchema};
 
@@ -24,8 +25,48 @@ pub fn query_editor(
     scopes: Option<&VarScopes>,
     rows: usize,
 ) -> egui::Response {
-    let complete_gql = |text: &str, cursor: usize, manual: bool| complete(text, cursor, schema, manual);
+    // The editor asks for suggestions every frame while the popup is open (twice per frame):
+    // memoize the last result so the query is only re-lexed after an edit or a cursor move.
+    let ctx = ui.ctx().clone();
+    let memo_id = ui.make_persistent_id(("gql_complete_memo", &id));
+    let complete_gql =
+        |text: &str, cursor: usize, manual: bool| complete_memoized(&ctx, memo_id, text, cursor, schema, manual);
     completing_editor(ui, id, query, Lang::GraphQl, scopes, rows, &complete_gql, opens_on)
+}
+
+/// [`complete`], reusing the last result stored under `memo_id` when the inputs are unchanged.
+fn complete_memoized(
+    ctx: &egui::Context,
+    memo_id: egui::Id,
+    text: &str,
+    cursor: usize,
+    schema: Option<&GraphQlSchema>,
+    manual: bool,
+) -> Option<Completion> {
+    let schema_key = schema.map_or((0, 0), |s| (s.types.as_ptr() as usize, s.types.len()));
+    let memo: Option<Arc<Memo>> = ctx.data(|d| d.get_temp(memo_id));
+    if let Some(m) = memo
+        && m.cursor == cursor
+        && m.manual == manual
+        && m.schema == schema_key
+        && m.text == text
+    {
+        return m.result.clone();
+    }
+    let result = complete(text, cursor, schema, manual);
+    let memo = Memo { text: text.to_string(), cursor, manual, schema: schema_key, result: result.clone() };
+    ctx.data_mut(|d| d.insert_temp(memo_id, Arc::new(memo)));
+    result
+}
+
+/// Last completion computed by [`query_editor`] and its inputs.
+struct Memo {
+    text: String,
+    cursor: usize,
+    manual: bool,
+    /// Address and length of the schema's types.
+    schema: (usize, usize),
+    result: Option<Completion>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1284,5 +1325,29 @@ mod tests {
         // Default value position and `$` while declaring: nothing.
         assert!(labels("query Q($c: ID = ").is_empty());
         assert!(labels("query Q($c: ID, $").is_empty());
+    }
+
+    #[test]
+    fn memoized_completion_follows_text_cursor_and_schema() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("memo_test");
+        let s = schema();
+        let other = GraphQlSchema { types: s.types[..1].to_vec(), ..s.clone() };
+        let cases: [(&str, usize, Option<&GraphQlSchema>, bool); 7] = [
+            ("{ cou", 5, Some(&s), false),
+            ("{ cou", 5, Some(&s), false),
+            ("{ cou", 3, Some(&s), false),
+            ("{ countries { ", 14, Some(&s), false),
+            ("{ countries { ", 14, Some(&other), false),
+            ("{ countries { ", 14, None, true),
+            ("{ countries { ", 14, Some(&s), true),
+        ];
+        for (text, cursor, schema, manual) in cases {
+            assert_eq!(
+                complete_memoized(&ctx, id, text, cursor, schema, manual),
+                complete(text, cursor, schema, manual),
+                "{text:?} @ {cursor}"
+            );
+        }
     }
 }

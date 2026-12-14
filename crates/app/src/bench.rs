@@ -223,4 +223,84 @@ fn bench_frames() {
         st.sidebar.section = crate::state::SidebarSection::History;
     }
     measure(&mut h, "History 1000 entries");
+
+    // WebSocket: a full log (5000) receiving 50 messages per frame while connected.
+    let side = {
+        let st = &mut h.state_mut().state;
+        // A light sidebar section, so the scenes below measure the tab itself.
+        st.sidebar.section = crate::state::SidebarSection::Environments;
+        st.new_tab(Protocol::WebSocket);
+        let (handle, side) = channel(noop_waker());
+        side.emit(SessionEvent::Connected { info: "bench".into() });
+        let mut s = SessionState::new(handle);
+        for i in 0..5000 {
+            s.log.push(ws_message(i));
+        }
+        let i = st.active;
+        st.tabs[i].session = Some(s);
+        side
+    };
+    let mut seq = 5000;
+    let mut push_50 = |_: &mut Harness<'static, TernApp>| {
+        for _ in 0..50 {
+            side.message(ws_message(seq));
+            seq += 1;
+        }
+    };
+    measure_with(&mut h, "WebSocket append 50 msgs/frame", &mut push_50);
+    {
+        let st = &mut h.state_mut().state;
+        let i = st.active;
+        if let Some(s) = &mut st.tabs[i].session {
+            s.filter = "World 7".into();
+        }
+    }
+    measure_with(&mut h, "WebSocket append + search filter", &mut push_50);
+    std::mem::forget(side);
+
+    // GraphQL explorer with the schema search set to "field1" (matches in every type).
+    {
+        let st = &mut h.state_mut().state;
+        st.new_tab(Protocol::GraphQl);
+        let i = st.active;
+        if let RequestKind::GraphQl(g) = &mut st.tabs[i].draft.kind {
+            g.url = "http://bench.local/graphql".into();
+            g.query = "query Q {\n  type0List {\n    field1\n  }\n}\n".into();
+        }
+        st.tabs[i].schema = GraphQlSchemaState::Loaded(big_schema(400, 25));
+        st.tabs[i].ui.show_schema = true;
+        st.tabs[i].ui.schema_fetched_url = Some("http://bench.local/graphql".into());
+        st.tabs[i].ui.schema_filter = "field1".into();
+    }
+    measure(&mut h, "GraphQL explorer search filter");
+}
+
+fn ws_message(i: usize) -> Message {
+    let dir = if i.is_multiple_of(2) { Direction::Out } else { Direction::In };
+    Message::new(dir, None, Payload::Text(format!("{{\"seq\": {i}, \"msg\": \"hello world {i}\"}}")))
+}
+
+/// As [`measure`], running `before` ahead of every frame (e.g. to feed new messages).
+fn measure_with(
+    h: &mut Harness<'static, TernApp>,
+    name: &str,
+    before: &mut dyn FnMut(&mut Harness<'static, TernApp>),
+) -> (f64, f64, f64) {
+    let mut step = |h: &mut Harness<'static, TernApp>| {
+        before(h);
+        let t = Instant::now();
+        h.step();
+        t.elapsed()
+    };
+    let cold = step(h);
+    for _ in 0..5 {
+        step(h);
+    }
+    let mut times: Vec<Duration> = (0..FRAMES).map(|_| step(h)).collect();
+    times.sort();
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let avg = ms(times.iter().sum::<Duration>()) / FRAMES as f64;
+    let p95 = ms(times[FRAMES * 95 / 100]);
+    println!("{name:<34} cold {:>8.2} ms   avg {avg:>7.2} ms   p95 {p95:>7.2} ms", ms(cold));
+    (ms(cold), avg, p95)
 }

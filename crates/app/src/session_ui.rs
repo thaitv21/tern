@@ -17,6 +17,7 @@ use egui::{
     Align, Align2, Color32, FontId, Id, Layout, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui,
     UiBuilder, pos2, vec2,
 };
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::SystemTime;
 use tern_core::model::*;
@@ -53,6 +54,40 @@ pub struct SessionState {
     pub binary: bool,
     /// Pretty-printed payload of the expanded message: (timestamp, index, text, is_json).
     detail_cache: Option<(SystemTime, usize, String, bool)>,
+    /// Number of messages dropped from the front of `log` so far (`MAX_LOG`), so that a message
+    /// keeps a stable sequence number (`dropped + index`) while the log scrolls.
+    dropped: u64,
+    /// Messages matching the search / listeners, updated incrementally as messages arrive.
+    visible_cache: VisibleCache,
+}
+
+/// Sequence numbers of the messages that pass the log filter, kept across frames so that only
+/// newly received messages are tested (lowercasing every payload each frame is expensive).
+#[derive(Default)]
+struct VisibleCache {
+    valid: bool,
+    /// Lowercased search text the cache was built for.
+    filter: String,
+    /// Trimmed, non-empty Socket.IO listeners the cache was built for.
+    listen: Vec<String>,
+    /// Ascending sequence numbers of matching messages.
+    seqs: VecDeque<u64>,
+    /// Sequence number of the next message to test.
+    scanned: u64,
+}
+
+/// Whether `m` is shown by the log for the given listeners and lowercased search text.
+fn message_matches(m: &Message, filter: &str, listen: &[&str]) -> bool {
+    let label_ok = listen.is_empty()
+        || m.direction != Direction::In
+        || m.label.as_deref().is_some_and(|l| listen.contains(&l) || l.starts_with("ack"));
+    label_ok
+        && (filter.is_empty()
+            || match &m.payload {
+                Payload::Text(t) => t.to_lowercase().contains(filter),
+                p => p.display().to_lowercase().contains(filter),
+            }
+            || m.label.as_deref().is_some_and(|l| l.to_lowercase().contains(filter)))
 }
 
 impl SessionState {
@@ -65,6 +100,8 @@ impl SessionState {
             filter: String::new(),
             binary: false,
             detail_cache: None,
+            dropped: 0,
+            visible_cache: VisibleCache::default(),
         }
     }
 
@@ -77,6 +114,7 @@ impl SessionState {
         if self.log.len() > MAX_LOG {
             let drop = self.log.len() - MAX_LOG;
             self.log.drain(..drop);
+            self.dropped += drop as u64;
             self.selected = self.selected.and_then(|s| s.checked_sub(drop));
             self.detail_cache = None;
         }
@@ -130,6 +168,41 @@ impl SessionState {
         self.log.clear();
         self.selected = None;
         self.detail_cache = None;
+        self.visible_cache = VisibleCache::default();
+    }
+
+    /// Indices into `log` of the messages shown for `filter` (lowercased) and `listen`.
+    fn visible_indices(&mut self, filter: &str, listen: &[&str]) -> Vec<usize> {
+        if filter.is_empty() && listen.is_empty() {
+            self.visible_cache = VisibleCache::default();
+            return (0..self.log.len()).collect();
+        }
+        let start = self.dropped;
+        let end = start + self.log.len() as u64;
+        let c = &mut self.visible_cache;
+        if !c.valid
+            || c.filter != filter
+            || c.listen.iter().map(String::as_str).ne(listen.iter().copied())
+            || c.scanned > end
+        {
+            *c = VisibleCache {
+                valid: true,
+                filter: filter.to_string(),
+                listen: listen.iter().map(|l| l.to_string()).collect(),
+                seqs: VecDeque::new(),
+                scanned: start,
+            };
+        }
+        while c.seqs.front().is_some_and(|&q| q < start) {
+            c.seqs.pop_front();
+        }
+        for seq in c.scanned.max(start)..end {
+            if message_matches(&self.log[(seq - start) as usize], filter, listen) {
+                c.seqs.push_back(seq);
+            }
+        }
+        c.scanned = end;
+        c.seqs.iter().map(|&q| (q - start) as usize).collect()
     }
 }
 
@@ -954,21 +1027,7 @@ pub fn message_log(ui: &mut Ui, s: &mut SessionState, listen: &[String]) {
     let p = pal(ui);
     let filter = s.filter.to_lowercase();
     let listen: Vec<&str> = listen.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
-    let visible: Vec<usize> = s
-        .log
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| {
-            let label_ok = listen.is_empty()
-                || m.direction != Direction::In
-                || m.label.as_deref().is_some_and(|l| listen.contains(&l) || l.starts_with("ack"));
-            label_ok
-                && (filter.is_empty()
-                    || m.payload.display().to_lowercase().contains(&filter)
-                    || m.label.as_deref().is_some_and(|l| l.to_lowercase().contains(&filter)))
-        })
-        .map(|(i, _)| i)
-        .collect();
+    let visible = s.visible_indices(&filter, &listen);
 
     // Header
     let mut clear = false;
@@ -1131,8 +1190,11 @@ fn paint_message_row(ui: &Ui, rect: Rect, m: &Message, selected: bool, hovered: 
         x = pill.right() + 8.0;
     }
     if limit > x + 10.0 {
-        let preview: String =
-            m.payload.display().chars().take(400).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        // Borrow text payloads: cloning a large message for every painted row is wasteful.
+        let preview: String = match &m.payload {
+            Payload::Text(t) => t.chars().take(400).map(|c| if c.is_control() { ' ' } else { c }).collect(),
+            other => other.display().chars().take(400).map(|c| if c.is_control() { ' ' } else { c }).collect(),
+        };
         let pg = single_line(ui, &preview, FontId::monospace(12.0), if is_err { p.danger } else { p.text }, limit - x);
         painter.galley(pos2(x, cy - pg.size().y / 2.0), pg, p.text);
     }
@@ -1531,4 +1593,57 @@ pub(crate) fn delete_button(ui: &mut Ui) -> bool {
     let color = if resp.hovered() { p.danger } else { p.text_muted };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon::X, FontId::proportional(14.0), color);
     resp.on_hover_text("Delete").clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tern_protocols::session::{channel, noop_waker};
+
+    fn brute(s: &SessionState, filter: &str, listen: &[&str]) -> Vec<usize> {
+        (0..s.log.len()).filter(|&i| message_matches(&s.log[i], filter, listen)).collect()
+    }
+
+    fn msg(i: usize) -> Message {
+        let dir = if i.is_multiple_of(3) { Direction::In } else { Direction::Out };
+        let label = if i.is_multiple_of(5) { Some("news".to_string()) } else { None };
+        Message::new(dir, label, Payload::Text(format!("Hello World {i}")))
+    }
+
+    #[test]
+    fn visible_indices_follow_appends_drops_and_filter_changes() {
+        let (handle, _side) = channel(noop_waker());
+        let mut s = SessionState::new(handle);
+        for i in 0..100 {
+            s.push(msg(i));
+        }
+        assert_eq!(s.visible_indices("", &[]), (0..100).collect::<Vec<_>>());
+        assert_eq!(s.visible_indices("world 1", &[]), brute(&s, "world 1", &[]));
+        // Appends past MAX_LOG drop old messages; the cached result stays exact.
+        for i in 100..MAX_LOG + 300 {
+            s.push(msg(i));
+            if i % 97 == 0 {
+                assert_eq!(s.visible_indices("world 1", &[]), brute(&s, "world 1", &[]));
+            }
+        }
+        assert_eq!(s.log.len(), MAX_LOG);
+        assert_eq!(s.visible_indices("world 1", &[]), brute(&s, "world 1", &[]));
+        // Filter / listener changes rebuild.
+        assert_eq!(s.visible_indices("world 2", &[]), brute(&s, "world 2", &[]));
+        assert_eq!(s.visible_indices("", &["news"]), brute(&s, "", &["news"]));
+        assert_eq!(s.visible_indices("news", &["news"]), brute(&s, "news", &["news"]));
+        // More than a whole log arrives between two frames (tab not shown): nothing stale.
+        for i in 0..2 * MAX_LOG + 7 {
+            s.push(msg(i * 7));
+        }
+        assert_eq!(s.visible_indices("news", &["news"]), brute(&s, "news", &["news"]));
+        // Turning the filter off and on again.
+        assert_eq!(s.visible_indices("", &[]).len(), MAX_LOG);
+        assert_eq!(s.visible_indices("world 3", &[]), brute(&s, "world 3", &[]));
+        // Clearing resets.
+        s.clear();
+        assert!(s.visible_indices("world", &[]).is_empty());
+        s.push(msg(1));
+        assert_eq!(s.visible_indices("world", &[]), vec![0]);
+    }
 }
