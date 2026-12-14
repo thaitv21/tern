@@ -1,10 +1,11 @@
 //! Reusable widgets: key/value tables, highlighted editors, auth editor, badges.
 
-use crate::highlight::{Lang, highlight};
+use crate::highlight::{Lang, Spans, highlight, highlight_spans, spans_job};
 use crate::theme::icon;
 use crate::theme::{self, pal};
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Align2, Color32, FontId, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui, pos2, vec2};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tern_core::model::*;
@@ -134,6 +135,17 @@ pub fn var_tooltip(resp: egui::Response, text: &str, scopes: &VarScopes) -> egui
 // ---------------------------------------------------------------------------------------------
 // Code editors
 
+/// Read-only texts up to this size use a regular `TextEdit` (keyboard selection, ...); larger ones
+/// use the virtualized viewer, which only lays out the lines in view.
+const SMALL_VIEW_BYTES: usize = 32 * 1024;
+/// Read-only texts larger than this are shown as plain text (no colors).
+const HIGHLIGHT_LIMIT: usize = 512 * 1024;
+/// A line that wraps is laid out in blocks of at most about this many bytes, so that a huge
+/// single-line body never becomes one giant galley.
+const BLOCK_BYTES: usize = 4096;
+/// Cached highlighting / line layout unused for this many passes is dropped.
+const CACHE_KEEP_PASSES: u64 = 600;
+
 /// Width of the line-number gutter for `lines` lines.
 fn gutter_width(ui: &Ui, lines: usize) -> f32 {
     let digits = lines.max(1).to_string().len().max(2);
@@ -151,11 +163,13 @@ fn line_count(text: &str) -> usize {
     text.bytes().filter(|b| *b == b'\n').count() + 1
 }
 
-/// Paint right-aligned line numbers next to each logical line of `galley`.
+/// Paint right-aligned line numbers next to each logical line of `galley` that is in view.
 fn paint_gutter(ui: &Ui, galley: &egui::Galley, galley_pos: egui::Pos2, gutter: Rect, clip: Rect) {
     let p = pal(ui);
     let font = gutter_font(ui);
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip.expand2(vec2(gutter.width() + 8.0, 0.0))));
+    // Only lay out numbers in view: inside a scroll area the text clip rect is the whole text.
+    let clip = clip.intersect(ui.clip_rect());
     let mut line = 1usize;
     let mut starts_line = true;
     for row in &galley.rows {
@@ -181,6 +195,107 @@ fn paint_gutter(ui: &Ui, galley: &egui::Galley, galley_pos: egui::Pos2, gutter: 
     }
 }
 
+/// A highlighted text of an editor / small viewer and its last layout.
+struct JobEntry {
+    used: u64,
+    /// Content key (text, language, theme, font).
+    key: u64,
+    /// Distinct `{{variables}}` of the text and whether they were defined when highlighted.
+    vars: Vec<(String, bool)>,
+    /// Wrap width of `galley`.
+    wrap: f32,
+    /// The highlighted text laid out (its job is reused for other wrap widths). `None` after
+    /// egui's galley cache was reset.
+    galley: Option<Arc<egui::Galley>>,
+}
+
+/// Per-widget caches of the code editors and viewers (highlighted layout jobs and galleys, line
+/// structure of large texts, line positions). Entries unused for [`CACHE_KEEP_PASSES`] passes
+/// are dropped.
+#[derive(Default)]
+struct CodeCache {
+    pass: u64,
+    /// A tiny galley from egui's galley cache: when egui hands out a different one, its cache was
+    /// reset (font atlas rebuilt, fonts or pixels-per-point changed) and the galleys kept here
+    /// may point into a stale atlas.
+    canary: Option<Arc<egui::Galley>>,
+    jobs: HashMap<egui::Id, JobEntry>,
+    docs: HashMap<egui::Id, (u64, Arc<CodeDoc>)>,
+    layouts: HashMap<egui::Id, (u64, Arc<CodeLayout>)>,
+}
+
+impl egui::cache::CacheTrait for CodeCache {
+    fn update(&mut self) {
+        self.pass += 1;
+        let pass = self.pass;
+        let keep = |used: u64| used + CACHE_KEEP_PASSES >= pass;
+        self.jobs.retain(|_, e| keep(e.used));
+        self.docs.retain(|_, e| keep(e.0));
+        self.layouts.retain(|_, e| keep(e.0));
+    }
+
+    fn len(&self) -> usize {
+        self.jobs.len() + self.docs.len() + self.layouts.len()
+    }
+}
+
+fn with_cache<R>(ctx: &egui::Context, f: impl FnOnce(&mut CodeCache) -> R) -> R {
+    ctx.memory_mut(|m| f(m.caches.cache::<CodeCache>()))
+}
+
+/// Galley of `text` (whose content key is `key`), wrapped at `wrap`, cached under `id`.
+/// `make` (highlighting) only runs when the key changes or a `{{variable}}` of the text got
+/// (un)defined in `scopes`; a new wrap width only re-lays out. Unchanged text costs neither
+/// highlighting nor egui hashing the whole job.
+fn cached_galley(
+    ui: &Ui,
+    id: egui::Id,
+    key: u64,
+    wrap: f32,
+    text: &str,
+    scopes: Option<&VarScopes>,
+    make: impl FnOnce() -> LayoutJob,
+) -> Arc<egui::Galley> {
+    let canary = ui.fonts_mut(|f| f.layout_no_wrap("tern-canary".into(), FontId::monospace(9.0), Color32::WHITE));
+    let hit = with_cache(ui.ctx(), |c| {
+        if !c.canary.as_ref().is_some_and(|k| Arc::ptr_eq(k, &canary)) {
+            c.canary = Some(canary);
+            for e in c.jobs.values_mut() {
+                e.galley = None;
+            }
+        }
+        let pass = c.pass;
+        let e = c.jobs.get_mut(&id).filter(|e| {
+            e.key == key && scopes.is_none_or(|s| e.vars.iter().all(|(name, def)| s.is_defined(name) == *def))
+        })?;
+        e.used = pass;
+        let galley = e.galley.as_ref()?;
+        Some(if e.wrap == wrap { Ok(Arc::clone(galley)) } else { Err(Arc::clone(&galley.job)) })
+    });
+    let mut job = match hit {
+        Some(Ok(galley)) => return galley,
+        // Same text, other wrap width: re-lay out the highlighted job.
+        Some(Err(job)) => LayoutJob::clone(&job),
+        None => make(),
+    };
+    job.wrap.max_width = wrap;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let mut vars: Vec<(String, bool)> = Vec::new();
+    if let Some(s) = scopes {
+        for (_, name) in tern_core::vars::find_vars(text) {
+            if !vars.iter().any(|(n, _)| *n == name) {
+                let def = s.is_defined(&name);
+                vars.push((name, def));
+            }
+        }
+    }
+    with_cache(ui.ctx(), |c| {
+        let entry = JobEntry { used: c.pass, key, vars, wrap, galley: Some(Arc::clone(&galley)) };
+        c.jobs.insert(id, entry);
+    });
+    galley
+}
+
 /// Multi-line code editor with highlighting and a line-number gutter, in a bordered box.
 pub fn code_editor(
     ui: &mut Ui,
@@ -194,10 +309,12 @@ pub fn code_editor(
     let dark = ui.visuals().dark_mode;
     let font = mono(ui);
     let gutter_w = gutter_width(ui, line_count(text));
+    let job_id = ui.make_persistent_id(("code_editor_job", &id));
+    // Highlighting is redone only when the text, theme or a used variable's state changes.
     let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
-        let mut job = highlight(buf.as_str(), lang, dark, font.clone(), scopes);
-        job.wrap.max_width = wrap;
-        ui.fonts_mut(|f| f.layout_job(job))
+        let text = buf.as_str();
+        let key = egui::util::hash((text, lang, dark, &font, scopes.is_some()));
+        cached_galley(ui, job_id, key, wrap, text, scopes, || highlight(text, lang, dark, font.clone(), scopes))
     };
     theme::boxed(ui)
         .show(ui, |ui| {
@@ -222,16 +339,33 @@ pub fn code_editor(
 }
 
 /// Read-only, selectable highlighted text (response bodies) with line numbers, in a bordered box.
-/// Highlighting is cached per text.
+/// Large texts are virtualized: only the lines in view are laid out and painted.
 pub fn code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang) {
+    code_view_keyed(ui, id, text, lang, egui::util::hash(text));
+}
+
+/// [`code_view`] for callers that know when `text` changes: `key` must change whenever the
+/// text does, which saves hashing a large text every frame.
+pub fn code_view_keyed(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang, key: u64) {
     note_theme(ui);
+    if text.len() <= SMALL_VIEW_BYTES {
+        small_code_view(ui, id, text, lang, key);
+    } else {
+        large_code_view(ui, id, text, lang, key);
+    }
+}
+
+/// Read-only `TextEdit` with cached highlighting (small texts).
+fn small_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang, key: u64) {
     let dark = ui.visuals().dark_mode;
     let font = mono(ui);
     let gutter_w = gutter_width(ui, line_count(text));
+    let job_id = ui.make_persistent_id(("code_view_job", &id));
+    let job_key = egui::util::hash((key, text.len(), lang, dark, &font));
     let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
-        let mut job = cached_highlight(ui.ctx(), buf.as_str(), lang, dark, font.clone());
-        job.wrap.max_width = wrap;
-        ui.fonts_mut(|f| f.layout_job(job))
+        cached_galley(ui, job_id, job_key, wrap, buf.as_str(), None, || {
+            highlight(buf.as_str(), lang, dark, font.clone(), None)
+        })
     };
     let mut view = text;
     theme::boxed(ui).show(ui, |ui| {
@@ -250,23 +384,344 @@ pub fn code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: 
     });
 }
 
-#[derive(Default)]
-struct Highlighter;
+/// Line structure and token spans of a large read-only text.
+struct CodeDoc {
+    key: u64,
+    /// Byte range of each line, without its line break (`\n` or `\r\n`).
+    lines: Vec<(usize, usize)>,
+    /// Token spans of the whole text; empty when it is shown plain.
+    spans: Spans,
+}
 
-impl egui::cache::ComputerMut<(&str, Lang, bool, &FontId), LayoutJob> for Highlighter {
-    fn compute(&mut self, (text, lang, dark, font): (&str, Lang, bool, &FontId)) -> LayoutJob {
-        if text.len() > 512 * 1024 {
-            // Too large to colorize cheaply: plain text.
-            return LayoutJob::simple(text.to_string(), font.clone(), theme::palette(dark).text, f32::INFINITY);
-        }
-        highlight(text, lang, dark, font.clone(), None)
+impl CodeDoc {
+    fn new(text: &str, lang: Lang, key: u64) -> CodeDoc {
+        let base = text.as_ptr() as usize;
+        let lines = text
+            .split('\n')
+            .map(|l| {
+                let start = l.as_ptr() as usize - base;
+                (start, start + l.strip_suffix('\r').unwrap_or(l).len())
+            })
+            .collect();
+        let spans = if text.len() <= HIGHLIGHT_LIMIT { highlight_spans(text, lang, None) } else { Vec::new() };
+        CodeDoc { key, lines, spans }
+    }
+
+    /// Layout job of `text[range]`, wrapped at `wrap`.
+    fn job(&self, text: &str, range: std::ops::Range<usize>, wrap: f32, dark: bool, font: &FontId) -> LayoutJob {
+        let mut job = spans_job(text, &self.spans, range, dark, font);
+        job.wrap.max_width = wrap;
+        job
     }
 }
 
-type HighlightCache = egui::cache::FrameCache<LayoutJob, Highlighter>;
+/// A piece of a line laid out as one galley: a whole line, or a part of a long wrapping line.
+#[derive(Clone, Copy)]
+struct Block {
+    start: usize,
+    end: usize,
+    line: usize,
+    /// First block of its line (gets the line number).
+    first: bool,
+    /// Last block of its line (followed by the line break).
+    last: bool,
+}
 
-fn cached_highlight(ctx: &egui::Context, text: &str, lang: Lang, dark: bool, font: FontId) -> LayoutJob {
-    ctx.memory_mut(|m| m.caches.cache::<HighlightCache>().get((text, lang, dark, &font)).clone())
+/// Blocks of a [`CodeDoc`] for one wrap width, with their vertical positions.
+struct CodeLayout {
+    key: u64,
+    blocks: Vec<Block>,
+    /// Top of each block relative to the text origin, plus the total height at the end.
+    tops: Vec<f32>,
+}
+
+/// Upper bound of the width of `s` in columns of a monospace font, or `None` when it may be
+/// wider than `max_cols` (estimated generously: tabs and non-ASCII characters count extra).
+fn fits_columns(s: &str, max_cols: f32) -> bool {
+    if (s.len() as f32) <= max_cols && s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return true;
+    }
+    let mut cols = 0.0;
+    for c in s.chars() {
+        cols += match c {
+            ' '..='~' => 1.0,
+            '\t' => 8.0,
+            _ => 2.5,
+        };
+        if cols > max_cols {
+            return false;
+        }
+    }
+    true
+}
+
+/// End of the block starting at `start` of a long line ending at `end`: at most [`BLOCK_BYTES`]
+/// bytes, preferably just after a space or comma.
+fn block_end(text: &str, start: usize, end: usize) -> usize {
+    if end - start <= BLOCK_BYTES {
+        return end;
+    }
+    let mut cut = start + BLOCK_BYTES;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let window = &text.as_bytes()[cut.saturating_sub(256).max(start + 1)..cut];
+    match window.iter().rposition(|b| matches!(b, b' ' | b',')) {
+        Some(i) => cut - window.len() + i + 1,
+        None => cut,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_layout(
+    ui: &Ui,
+    doc: &CodeDoc,
+    text: &str,
+    wrap: f32,
+    row_h: f32,
+    char_w: f32,
+    dark: bool,
+    font: &FontId,
+    key: u64,
+) -> CodeLayout {
+    let mut blocks = Vec::with_capacity(doc.lines.len());
+    let mut tops = Vec::with_capacity(doc.lines.len() + 1);
+    // Safety margin: anything estimated within two columns of the edge is measured.
+    let max_cols = (wrap / char_w - 2.0).max(0.0);
+    let mut y = 0.0;
+    for (line, &(start, end)) in doc.lines.iter().enumerate() {
+        if fits_columns(&text[start..end], max_cols) {
+            blocks.push(Block { start, end, line, first: true, last: true });
+            tops.push(y);
+            y += row_h;
+            continue;
+        }
+        // A line that wraps: split it into blocks and measure those that wrap themselves.
+        let mut s = start;
+        while s < end {
+            let e = block_end(text, s, end);
+            let h = if fits_columns(&text[s..e], max_cols) {
+                row_h
+            } else {
+                let job = doc.job(text, s..e, wrap, dark, font);
+                ui.fonts_mut(|f| f.layout_job(job)).size().y.max(row_h)
+            };
+            blocks.push(Block { start: s, end: e, line, first: s == start, last: e == end });
+            tops.push(y);
+            y += h;
+            s = e;
+        }
+    }
+    tops.push(y);
+    CodeLayout { key, blocks, tops }
+}
+
+/// Text selection of a large code view, as byte offsets into the text.
+#[derive(Clone, Copy, Default)]
+struct ViewSelection {
+    doc: u64,
+    anchor: usize,
+    head: usize,
+}
+
+impl ViewSelection {
+    fn range(&self) -> std::ops::Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
+    }
+}
+
+fn byte_of_char(s: &str, chars: usize) -> usize {
+    s.char_indices().nth(chars).map(|(i, _)| i).unwrap_or(s.len())
+}
+
+/// Byte range of the word (or single other character) at byte `at` of `text`.
+fn word_at(text: &str, at: usize) -> std::ops::Range<usize> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let Some(c) = text[at..].chars().next() else { return at..at };
+    if !is_word(c) {
+        return at..at + c.len_utf8();
+    }
+    let start = text[..at].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map(|(i, _)| i).unwrap_or(at);
+    let end = text[at..].char_indices().find(|(_, c)| !is_word(*c)).map(|(i, _)| at + i).unwrap_or(text.len());
+    start..end
+}
+
+/// Virtualized read-only code view: lines are split and highlighted once per text, positioned
+/// once per wrap width, and only the blocks in view are laid out and painted each frame.
+/// Supports mouse selection (drag, shift-click, double/triple-click), select-all and copy.
+fn large_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang, key: u64) {
+    let p = pal(ui);
+    let dark = p.dark;
+    let font = mono(ui);
+    let view_id = ui.make_persistent_id(&id);
+    let doc_key = egui::util::hash((key, text.len(), lang));
+
+    let doc = with_cache(ui.ctx(), |c| {
+        let pass = c.pass;
+        c.docs.get_mut(&view_id).filter(|e| e.1.key == doc_key).map(|e| {
+            e.0 = pass;
+            Arc::clone(&e.1)
+        })
+    })
+    .unwrap_or_else(|| {
+        let doc = Arc::new(CodeDoc::new(text, lang, doc_key));
+        with_cache(ui.ctx(), |c| c.docs.insert(view_id, (c.pass, Arc::clone(&doc))));
+        doc
+    });
+
+    let gutter_w = gutter_width(ui, doc.lines.len());
+    let margin = vec2(4.0, 6.0);
+    // Row step of a laid-out text (font row height rounded to pixels), as in a `TextEdit` galley.
+    let (row_h, char_w) = ui.fonts_mut(|f| {
+        let row = f.layout_no_wrap("0".into(), font.clone(), Color32::WHITE).size().y;
+        (row.max(1.0), f.glyph_width(&font, 'M').max(1.0))
+    });
+
+    theme::boxed(ui).show(ui, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let (gutter, _) = ui.allocate_exact_size(vec2(gutter_w, 1.0), Sense::hover());
+            let avail_w = ui.available_width();
+            // egui rounds wrap widths to whole points.
+            let wrap = (avail_w - 2.0 * margin.x).max(char_w * 8.0).round();
+            let layout_key = egui::util::hash((doc_key, wrap.to_bits(), row_h.to_bits(), char_w.to_bits(), &font));
+            let layout = with_cache(ui.ctx(), |c| {
+                let pass = c.pass;
+                c.layouts.get_mut(&view_id).filter(|e| e.1.key == layout_key).map(|e| {
+                    e.0 = pass;
+                    Arc::clone(&e.1)
+                })
+            })
+            .unwrap_or_else(|| {
+                let l = Arc::new(build_layout(ui, &doc, text, wrap, row_h, char_w, dark, &font, layout_key));
+                with_cache(ui.ctx(), |c| c.layouts.insert(view_id, (c.pass, Arc::clone(&l))));
+                l
+            });
+            let total_h = layout.tops.last().copied().unwrap_or(0.0);
+            let (rect, resp) = ui.allocate_exact_size(vec2(avail_w, total_h + 2.0 * margin.y), Sense::click_and_drag());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Code view"));
+            let resp = resp.on_hover_cursor(egui::CursorIcon::Text);
+            let origin = rect.min + margin;
+            let galley_of =
+                |b: &Block| ui.fonts_mut(|f| f.layout_job(doc.job(text, b.start..b.end, wrap, dark, &font)));
+            let block_at = |y: f32| {
+                layout.tops.partition_point(|t| *t <= y - origin.y).saturating_sub(1).min(layout.blocks.len() - 1)
+            };
+
+            // Selection input.
+            let sel_id = view_id.with("selection");
+            let mut sel: ViewSelection = ui.data(|d| d.get_temp(sel_id)).unwrap_or_default();
+            if sel.doc != doc_key || sel.anchor.max(sel.head) > text.len() {
+                sel = ViewSelection { doc: doc_key, ..Default::default() };
+            }
+            let pointer = ui.input(|i| i.pointer.interact_pos());
+            let hit = |pos: egui::Pos2| {
+                let bi = block_at(pos.y);
+                let b = layout.blocks[bi];
+                let c = galley_of(&b).cursor_from_pos(pos - (origin + vec2(0.0, layout.tops[bi])));
+                b.start + byte_of_char(&text[b.start..b.end], c.index.0)
+            };
+            if let Some(pos) = pointer {
+                if resp.triple_clicked() {
+                    let b = layout.blocks[block_at(pos.y)];
+                    let (s, e) = doc.lines[b.line];
+                    sel.anchor = s;
+                    sel.head = e;
+                } else if resp.double_clicked() {
+                    let w = word_at(text, hit(pos));
+                    sel.anchor = w.start;
+                    sel.head = w.end;
+                } else if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+                    sel.head = hit(pos);
+                    if !ui.input(|i| i.modifiers.shift) {
+                        sel.anchor = sel.head;
+                    }
+                    resp.request_focus();
+                } else if resp.dragged() {
+                    sel.head = hit(pos);
+                    // Scroll while dragging past the visible part.
+                    let clip = ui.clip_rect();
+                    let dy = if pos.y < clip.top() {
+                        clip.top() - pos.y
+                    } else if pos.y > clip.bottom() {
+                        clip.bottom() - pos.y
+                    } else {
+                        0.0
+                    };
+                    if dy != 0.0 {
+                        ui.scroll_with_delta(vec2(0.0, dy.clamp(-40.0, 40.0)));
+                    }
+                }
+            }
+            if resp.clicked_elsewhere() {
+                sel.anchor = sel.head;
+            }
+            if resp.has_focus() {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+                    sel.anchor = 0;
+                    sel.head = text.len();
+                }
+                let copy = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut)));
+                if let Some(selected) = text.get(sel.range()).filter(|s| copy && !s.is_empty()) {
+                    ui.ctx().copy_text(selected.to_owned());
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(sel_id, sel));
+
+            // Paint the blocks in view.
+            let clip = ui.clip_rect().intersect(rect);
+            if clip.is_negative() || layout.blocks.is_empty() {
+                return;
+            }
+            let gutter_font = gutter_font(ui);
+            let painter = ui.painter_at(clip.expand2(vec2(gutter_w + 8.0, 0.0)));
+            let selected = sel.range();
+            for bi in block_at(clip.top())..layout.blocks.len() {
+                let b = layout.blocks[bi];
+                let top = origin.y + layout.tops[bi];
+                if top > clip.bottom() {
+                    break;
+                }
+                let pos = pos2(origin.x, top);
+                let mut galley = galley_of(&b);
+                if !selected.is_empty() && selected.start <= b.end && selected.end > b.start {
+                    let s = selected.start.clamp(b.start, b.end);
+                    let e = selected.end.clamp(b.start, b.end);
+                    let line = &text[b.start..b.end];
+                    let cs = text[b.start..s].chars().count();
+                    let ce = cs + line[s - b.start..e - b.start].chars().count();
+                    if ce > cs {
+                        egui::text_selection::visuals::paint_text_selection(
+                            &mut galley,
+                            ui.visuals(),
+                            &egui::text::CCursorRange::two(CCursor::new(cs), CCursor::new(ce)),
+                            None,
+                        );
+                    }
+                    // The line break is selected too: show it like `TextEdit` does.
+                    if b.last
+                        && selected.end > b.end
+                        && b.end < text.len()
+                        && let Some(row) = galley.rows.last()
+                    {
+                        let r = row.rect().translate(pos.to_vec2());
+                        let nub = Rect::from_min_size(pos2(r.right(), r.top()), vec2(r.height() * 0.5, r.height()));
+                        painter.rect_filled(nub, 0.0, ui.visuals().selection.bg_fill);
+                    }
+                }
+                if b.first {
+                    painter.text(
+                        pos2(gutter.right() - 8.0, top + row_h / 2.0),
+                        Align2::RIGHT_CENTER,
+                        (b.line + 1).to_string(),
+                        gutter_font.clone(),
+                        p.text_faint,
+                    );
+                }
+                painter.galley(pos, galley, p.text);
+            }
+        });
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -718,4 +1173,94 @@ pub(crate) fn url_cell(
     note_theme(ui);
     let font = FontId::proportional(13.5);
     var_cell(ui, rect, id, text, Some(scopes), hint, font)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doc_lines_strip_line_breaks() {
+        let doc = CodeDoc::new("a\r\nbc\n\nd", Lang::Plain, 0);
+        assert_eq!(doc.lines, vec![(0, 1), (3, 5), (6, 6), (7, 8)]);
+        assert_eq!(CodeDoc::new("x\n", Lang::Plain, 0).lines, vec![(0, 1), (2, 2)]);
+    }
+
+    #[test]
+    fn long_lines_split_into_blocks() {
+        let text = "ab, ".repeat(3000);
+        let mut s = 0;
+        let mut ends = vec![];
+        while s < text.len() {
+            let e = block_end(&text, s, text.len());
+            assert!(e > s && e - s <= BLOCK_BYTES);
+            ends.push(e);
+            s = e;
+        }
+        assert_eq!(*ends.last().unwrap(), text.len());
+        // Cut after a separator, not inside a word.
+        assert!(ends[..ends.len() - 1].iter().all(|e| matches!(text.as_bytes()[e - 1], b' ' | b',')));
+        // Never inside a UTF-8 character.
+        let wide = "é".repeat(5000);
+        assert!(wide.is_char_boundary(block_end(&wide, 0, wide.len())));
+    }
+
+    #[test]
+    fn column_estimate_is_generous() {
+        assert!(fits_columns("abc", 3.0));
+        assert!(!fits_columns("abcd", 3.0));
+        assert!(!fits_columns("a\tb", 3.0));
+        assert!(!fits_columns("éé", 3.0));
+    }
+
+    #[test]
+    fn word_selection() {
+        let t = "{\"name_1\": 42}";
+        assert_eq!(&t[word_at(t, 4)], "name_1");
+        assert_eq!(&t[word_at(t, 1)], "\"");
+        assert_eq!(&t[word_at(t, 12)], "42");
+        assert_eq!(word_at(t, t.len()), t.len()..t.len());
+    }
+
+    /// Drag-select in the virtualized view and copy: the copied text is the selected range.
+    #[test]
+    fn large_view_selects_and_copies() {
+        use egui::{Event, PointerButton};
+        let text: String = (0..5000).map(|i| format!("line {i}\n")).collect();
+        assert!(text.len() > SMALL_VIEW_BYTES);
+        let mut h = egui_kittest::Harness::builder().with_size([600.0, 400.0]).build_ui(move |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                code_view(ui, "big", &text, Lang::Plain);
+            });
+        });
+        h.run();
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        // Rows are ~14 points tall and the text starts right of the ~45 point gutter: press in
+        // the left text margin of line 1, release past the end of line 3.
+        h.event(Event::PointerMoved(pos2(55.0, 20.0)));
+        h.event(press(pos2(55.0, 20.0), true));
+        h.step();
+        h.event(Event::PointerMoved(pos2(200.0, 50.0)));
+        h.step();
+        h.event(press(pos2(200.0, 50.0), false));
+        h.step();
+        h.event(Event::Copy);
+        h.step();
+        let copied: Vec<String> = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(copied, vec!["line 0\nline 1\nline 2".to_string()]);
+    }
 }

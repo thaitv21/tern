@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::highlight::{Lang, pretty_json, pretty_xml};
 use crate::tab::{ResponsePane, Tab};
 use crate::theme::{self, Palette, pal};
-use crate::widgets::{code_view, human_duration, human_size};
+use crate::widgets::{code_view_keyed, human_duration, human_size};
 use egui::{Align, Color32, FontId, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use tern_protocols::{ErrorKind, HttpResponse, ProtocolError};
 use tern_runner::pipeline::PipelineOutput;
@@ -675,7 +675,9 @@ fn body_pane(
             // Extra room for the line-number gutter and text margins.
             ui.set_min_width(cols as f32 * char_w + 96.0);
         }
-        code_view(ui, ("resp", tab_id), shown, lang);
+        // The shown text only changes with the rendered body (`key`) and the search query.
+        let view_key = egui::util::hash((key, &derived.query, derived.filtered.is_some()));
+        code_view_keyed(ui, ("resp", tab_id), shown, lang, view_key);
     });
 }
 
