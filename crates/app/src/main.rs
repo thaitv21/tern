@@ -5,6 +5,8 @@ mod completion;
 mod dialogs;
 mod editor;
 mod exec;
+mod gql_builder;
+mod gql_complete;
 mod grpc_ui;
 mod highlight;
 mod logo;
