@@ -86,11 +86,66 @@ crates/
   protocols/  HTTP, GraphQL, WebSocket, SSE, Socket.IO, MQTT, TCP/UDP, gRPC (+ session interface)
   script/     QuickJS sandbox and the pm.* API
   runner/     request pipeline (scripts → send → tests) and the Collection Runner
-  app/        eframe/egui desktop UI (binary: tern)
+  app/        eframe/egui desktop UI, rendered with wgpu (Metal on macOS) (binary: tern)
 ```
 
 The UI thread never blocks: network work runs on a background tokio runtime and results flow back through
 channels. See `docs/superpowers/specs/2026-12-12-postman-rust-design.md` for the full design.
+
+## Performance
+
+Tern only draws when something changes: an idle window uses 0% CPU and renders no frames. Spinners repaint
+at 20 fps, not at the display rate.
+
+- **Rendering**: wgpu on Metal presents frames in step with the display (smooth 120 Hz scrolling on
+  ProMotion screens). The memory footprint is about 120 MB.
+- **Response bodies and read-only code**: a virtualized viewer. Lines are split and highlighted once per
+  body and positioned once per wrap width. Only the lines in view are laid out and painted. Long lines are
+  laid out in blocks of about 4 KB. Selection uses the mouse (drag, shift-click, double- and triple-click),
+  `Cmd/Ctrl + A` and copy.
+- **Editors**: highlighting is cached per editor and redone only when the text, theme or a used
+  `{{variable}}` changes.
+- **Sidebar, History, GraphQL schema explorer**: only the rows in view are built. History grouping, the
+  explorer's type index and the parsed query are cached.
+- **Realtime logs** (WebSocket, SSE, Socket.IO, MQTT, …): the search filter is updated incrementally as
+  messages arrive.
+- **Accessibility**: AccessKit stays cheap when a screen reader or another accessibility client is
+  attached. Read-only text up to 64 KB is exposed as a single value instead of one node per row.
+
+Frame times measured with the release build (headless; UI pass only, no GPU):
+
+| Scene | Avg / frame |
+|---|---|
+| Response, 200 KB JSON | 0.15 ms |
+| Response, 2 MB JSON | 0.16 ms |
+| Scrolling a 20 KB response | 0.17 ms (was 2.3 ms) |
+| Sidebar, 2000 requests expanded | 0.50 ms |
+| History, 1000 entries | 0.53 ms |
+| GraphQL, 400-type schema + builder | 0.40 ms |
+| WebSocket, 5000-message log + 50 new messages per frame | 1.0 ms |
+
+Before these changes, the 2 MB response took 245 ms per frame and the 200 KB one 33 ms. Scrolling
+continuously at 120 Hz uses about 20% of one CPU core, most of it spent sending the frame to the GPU, and
+returns to 0% when scrolling stops.
+
+### Benchmarks and diagnostics
+
+```bash
+cargo test --release -p tern bench -- --ignored --nocapture
+```
+
+This runs three benchmarks:
+
+- `bench_frames`: the scenes above, reporting the cold first frame, the average and p95.
+- `bench_scroll`: the whole app while scrolling a response, plus the mesh size uploaded per frame.
+- `bench_code_view_scroll`: the response viewer alone, with AccessKit off and on.
+
+Two environment variables help diagnose the running app:
+
+| Variable | Logs to stderr |
+|---|---|
+| `TERN_DEBUG_REPAINT=1` | Why each frame was repainted (for idle CPU) |
+| `TERN_DEBUG_FRAMES=1` | Each frame's interval, the previous frame's CPU time and the scroll delta (for smoothness) |
 
 ## Tests
 
