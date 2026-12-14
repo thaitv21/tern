@@ -1632,6 +1632,14 @@ mod tests {
         assert_eq!(s.visible_indices("world 2", &[]), brute(&s, "world 2", &[]));
         assert_eq!(s.visible_indices("", &["news"]), brute(&s, "", &["news"]));
         assert_eq!(s.visible_indices("news", &["news"]), brute(&s, "news", &["news"]));
+        // More than a whole log arrives between two frames (tab not shown): nothing stale.
+        for i in 0..2 * MAX_LOG + 7 {
+            s.push(msg(i * 7));
+        }
+        assert_eq!(s.visible_indices("news", &["news"]), brute(&s, "news", &["news"]));
+        // Turning the filter off and on again.
+        assert_eq!(s.visible_indices("", &[]).len(), MAX_LOG);
+        assert_eq!(s.visible_indices("world 3", &[]), brute(&s, "world 3", &[]));
         // Clearing resets.
         s.clear();
         assert!(s.visible_indices("world", &[]).is_empty());

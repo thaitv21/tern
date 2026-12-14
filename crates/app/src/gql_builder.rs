@@ -1767,4 +1767,45 @@ mod tests {
         assert_eq!(placeholder(&s, "ID!"), Value::String(String::new()));
         assert_eq!(placeholder(&s, "CreateTodoInput!"), Value::Null);
     }
+
+    #[test]
+    fn schema_index_matches_linear_lookup_and_detects_a_replaced_schema() {
+        let ctx = egui::Context::default();
+        let s = schema();
+        let ix = SchemaIndex::load(&ctx, &s);
+        let names = s.types.iter().map(|t| t.name.clone()).chain(["Nope".to_string(), String::new()]);
+        for n in names.clone() {
+            assert_eq!(ix.get(&s, &n).map(|t| &t.name), s.get(&n).map(|t| &t.name), "{n}");
+        }
+        for t in ["Country", "[Country!]!", "Continent!", "String", "CountryFilterInput", "Nope"] {
+            assert_eq!(ix.composite(&s, t).map(|t| &t.name), composite(&s, t).map(|t| &t.name), "{t}");
+        }
+        // Same Vec, same length: the cached index is reused.
+        assert!(Arc::ptr_eq(&ix, &SchemaIndex::load(&ctx, &s)));
+
+        // An index used with a different schema (as if replaced in place) still answers like
+        // the schema itself, and flags itself for a rebuild.
+        let mut other = s.clone();
+        other.types.reverse();
+        other.types[0].name = "Renamed".into();
+        for n in names.chain(["Renamed".to_string()]) {
+            assert_eq!(ix.get(&other, &n).map(|t| &t.name), other.get(&n).map(|t| &t.name), "{n}");
+        }
+        assert!(ix.stale.load(Ordering::Relaxed));
+        let rebuilt = SchemaIndex::load(&ctx, &s);
+        assert!(!Arc::ptr_eq(&ix, &rebuilt));
+        assert!(!rebuilt.stale.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn parse_cache_follows_the_query_text() {
+        let ctx = egui::Context::default();
+        let a = parse_cached(&ctx, "{ country { name } }");
+        assert!(a.1.is_some());
+        assert!(Arc::ptr_eq(&a, &parse_cached(&ctx, "{ country { name } }")));
+        let b = parse_cached(&ctx, "{ country { name ");
+        assert!(b.1.is_none());
+        let c = parse_cached(&ctx, "{ country { code } }");
+        assert_eq!(c.1.as_ref().map(print), parse("{ country { code } }").ok().as_ref().map(print));
+    }
 }
