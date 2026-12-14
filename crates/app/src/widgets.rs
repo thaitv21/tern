@@ -135,9 +135,10 @@ pub fn var_tooltip(resp: egui::Response, text: &str, scopes: &VarScopes) -> egui
 // ---------------------------------------------------------------------------------------------
 // Code editors
 
-/// Read-only texts up to this size use a regular `TextEdit` (keyboard selection, ...); larger ones
-/// use the virtualized viewer, which only lays out the lines in view.
-const SMALL_VIEW_BYTES: usize = 32 * 1024;
+/// Read-only texts up to this size are exposed to accessibility clients as the view's value.
+/// (A `TextEdit` would rebuild an accessibility node per row every frame: about 1 ms for 20 KB
+/// while scrolling, whenever any accessibility client is attached.)
+const A11Y_TEXT_LIMIT: usize = 64 * 1024;
 /// Read-only texts larger than this are shown as plain text (no colors).
 const HIGHLIGHT_LIMIT: usize = 512 * 1024;
 /// A line that wraps is laid out in blocks of at most about this many bytes, so that a huge
@@ -339,7 +340,7 @@ pub fn code_editor(
 }
 
 /// Read-only, selectable highlighted text (response bodies) with line numbers, in a bordered box.
-/// Large texts are virtualized: only the lines in view are laid out and painted.
+/// Virtualized: only the lines in view are laid out and painted.
 pub fn code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang) {
     code_view_keyed(ui, id, text, lang, egui::util::hash(text));
 }
@@ -348,43 +349,10 @@ pub fn code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: 
 /// text does, which saves hashing a large text every frame.
 pub fn code_view_keyed(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang, key: u64) {
     note_theme(ui);
-    if text.len() <= SMALL_VIEW_BYTES {
-        small_code_view(ui, id, text, lang, key);
-    } else {
-        large_code_view(ui, id, text, lang, key);
-    }
+    virtual_code_view(ui, id, text, lang, key);
 }
 
-/// Read-only `TextEdit` with cached highlighting (small texts).
-fn small_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang, key: u64) {
-    let dark = ui.visuals().dark_mode;
-    let font = mono(ui);
-    let gutter_w = gutter_width(ui, line_count(text));
-    let job_id = ui.make_persistent_id(("code_view_job", &id));
-    let job_key = egui::util::hash((key, text.len(), lang, dark, &font));
-    let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
-        cached_galley(ui, job_id, job_key, wrap, buf.as_str(), None, || {
-            highlight(buf.as_str(), lang, dark, font.clone(), None)
-        })
-    };
-    let mut view = text;
-    theme::boxed(ui).show(ui, |ui| {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            let (gutter, _) = ui.allocate_exact_size(vec2(gutter_w, 1.0), Sense::hover());
-            let out = TextEdit::multiline(&mut view)
-                .id_salt(id)
-                .code_editor()
-                .desired_width(f32::INFINITY)
-                .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(4, 6)))
-                .layouter(&mut layouter)
-                .show(ui);
-            paint_gutter(ui, &out.galley, out.galley_pos, gutter, out.text_clip_rect);
-        });
-    });
-}
-
-/// Line structure and token spans of a large read-only text.
+/// Line structure and token spans of a read-only text.
 struct CodeDoc {
     key: u64,
     /// Byte range of each line, without its line break (`\n` or `\r\n`).
@@ -577,7 +545,7 @@ fn word_at(text: &str, at: usize) -> std::ops::Range<usize> {
 /// Virtualized read-only code view: lines are split and highlighted once per text, positioned
 /// once per wrap width, and only the blocks in view are laid out and painted each frame.
 /// Supports mouse selection (drag, shift-click, double/triple-click), select-all and copy.
-fn large_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang, key: u64) {
+fn virtual_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &str, lang: Lang, key: u64) {
     let p = pal(ui);
     let dark = p.dark;
     let font = mono(ui);
@@ -643,6 +611,9 @@ fn large_code_view(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text
             let total_h = layout.tops.last().copied().unwrap_or(0.0);
             let (rect, resp) = ui.allocate_exact_size(vec2(avail_w, total_h + 2.0 * margin.y), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Code view"));
+            if text.len() <= A11Y_TEXT_LIMIT {
+                ui.ctx().accesskit_node_builder(resp.id, |node| node.set_value(text));
+            }
             let resp = resp.on_hover_cursor(egui::CursorIcon::Text);
             let origin = rect.min + margin;
             let galley_of =
@@ -1345,7 +1316,6 @@ mod tests {
     fn large_view_selects_and_copies() {
         use egui::{Event, PointerButton};
         let text: String = (0..5000).map(|i| format!("line {i}\n")).collect();
-        assert!(text.len() > SMALL_VIEW_BYTES);
         let mut h = egui_kittest::Harness::builder().with_size([600.0, 400.0]).build_ui(move |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 code_view(ui, "big", &text, Lang::Plain);

@@ -304,3 +304,112 @@ fn measure_with(
     println!("{name:<34} cold {:>8.2} ms   avg {avg:>7.2} ms   p95 {p95:>7.2} ms", ms(cold));
     (ms(cold), avg, p95)
 }
+
+/// Frame cost while scrolling a response body: UI pass, tessellation and mesh size (what is
+/// uploaded to the GPU every frame).
+#[test]
+#[ignore = "benchmark; run manually with --release"]
+fn bench_scroll() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    println!("\n== Tern scroll benchmark ({FRAMES} frames per scene, 1400x880 @2x) ==");
+    let scenes = [("20 KB JSON", 20 * 1024, true), ("160 KB JSON", 160 * 1024, true)];
+    for (name, bytes, a11y) in scenes {
+        // kittest always has AccessKit on (as with a screen reader or any accessibility client).
+        let _ = a11y;
+        http_tab_with_body(&mut h, big_json(bytes));
+        for _ in 0..5 {
+            h.step();
+        }
+        let pos = egui::pos2(900.0, 700.0);
+        h.event(egui::Event::PointerMoved(pos));
+        let (mut ui_t, mut tess_t, mut verts, mut idx, mut prims) = (Duration::ZERO, Duration::ZERO, 0, 0, 0);
+        for f in 0..FRAMES {
+            let dy = if (f / 30).is_multiple_of(2) { -6.0 } else { 6.0 };
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: Default::default(),
+            });
+            let t = Instant::now();
+            h.step();
+            ui_t += t.elapsed();
+            let shapes = h.output().shapes.clone();
+            let t = Instant::now();
+            let meshes = h.ctx.tessellate(shapes, 2.0);
+            tess_t += t.elapsed();
+            prims = meshes.len();
+            (verts, idx) = meshes.iter().fold((0, 0), |(v, i), m| match &m.primitive {
+                egui::epaint::Primitive::Mesh(m) => (v + m.vertices.len(), i + m.indices.len()),
+                _ => (v, i),
+            });
+        }
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0 / FRAMES as f64;
+        println!(
+            "scroll {name:<22} ui {:>6.2} ms  tessellate {:>6.2} ms  meshes {prims:>4}  vertices {verts:>7}  indices {idx:>7}  (~{} KB/frame)",
+            ms(ui_t),
+            ms(tess_t),
+            (verts * 20 + idx * 4) / 1024
+        );
+    }
+}
+
+/// The response body viewer alone in a plain egui context (AccessKit on or off), scrolling.
+#[test]
+#[ignore = "benchmark; run manually with --release"]
+fn bench_code_view_scroll() {
+    println!("\n== code_view scroll ({FRAMES} frames, 1000x700) ==");
+    for (bytes, a11y) in [(20 * 1024, false), (20 * 1024, true), (160 * 1024, false), (160 * 1024, true)] {
+        let text = String::from_utf8(big_json(bytes)).unwrap();
+        let ctx = egui::Context::default();
+        if a11y {
+            ctx.enable_accesskit();
+        }
+        let key = egui::util::hash(&text);
+        let frame = |dy: f32| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(500.0, 350.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, dy),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Trackpad,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            };
+            let t = Instant::now();
+            let out = ctx.run_ui(input, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    crate::widgets::code_view_keyed(ui, "bench", &text, crate::highlight::Lang::Json, key);
+                });
+            });
+            let ui_t = t.elapsed();
+            let t = Instant::now();
+            let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
+            (ui_t, t.elapsed())
+        };
+        for _ in 0..5 {
+            frame(0.0);
+        }
+        let (mut ui_t, mut tess_t) = (Duration::ZERO, Duration::ZERO);
+        for f in 0..FRAMES {
+            let (u, t) = frame(if (f / 30).is_multiple_of(2) { -6.0 } else { 6.0 });
+            ui_t += u;
+            tess_t += t;
+        }
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0 / FRAMES as f64;
+        println!(
+            "{:>4} KB  accesskit {:<5}  ui {:>6.2} ms  tessellate {:>6.2} ms",
+            bytes / 1024,
+            a11y,
+            ms(ui_t),
+            ms(tess_t)
+        );
+    }
+}
