@@ -9,7 +9,7 @@ One small binary, instant start-up, no Electron.
 | Protocol | Features |
 |---|---|
 | **HTTP** | All methods, query params ↔ URL sync, headers (table or bulk edit), bodies: raw (JSON/Text/XML/HTML/JS), x-www-form-urlencoded, form-data (text + files), binary file |
-| **GraphQL** | Query + variables editors, operation name, schema introspection browser |
+| **GraphQL** | Query + variables editors, operation name. The schema is introspected automatically when the URL changes. Schema-aware autocomplete for fields, arguments, types and enum values. A schema explorer with a query builder (tick fields to add them, with arguments as variables) |
 | **WebSocket** | Text and binary (hex) frames, sub-protocols, custom headers, saved messages |
 | **Server-Sent Events** | Live event stream with `event`/`id`/`retry` |
 | **Socket.IO (v4)** | Emit events with JSON args, acknowledgements, namespaces, auth payload, listener filter |
