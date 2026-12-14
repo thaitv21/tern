@@ -168,6 +168,29 @@ fn scenes(dark: bool) {
     h.state_mut().state.open_request(cid, rid);
     shot(&mut h, "06-graphql-dark");
 
+    // 6b. GraphQL schema introspection against the live server (skipped when offline).
+    {
+        let i = h.state().state.active;
+        // No explicit fetch: opening the tab must introspect on its own after the debounce.
+        for _ in 0..150 {
+            h.run_steps(1);
+            if !matches!(h.state().state.tabs[i].schema, crate::tab::GraphQlSchemaState::Loading(_)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        println!(
+            "schema state: {}",
+            match &h.state().state.tabs[i].schema {
+                crate::tab::GraphQlSchemaState::Loaded(_) => "loaded".to_string(),
+                crate::tab::GraphQlSchemaState::Failed(e) => format!("failed: {e}"),
+                crate::tab::GraphQlSchemaState::Loading(_) => "still loading".to_string(),
+                _ => "none".to_string(),
+            }
+        );
+    }
+    shot(&mut h, "06b-graphql-schema-dark");
+
     // 7. gRPC new tab.
     h.state_mut().state.new_tab(Protocol::Grpc);
     shot(&mut h, "07-grpc-dark");

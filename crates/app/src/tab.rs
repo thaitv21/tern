@@ -48,6 +48,11 @@ pub struct TabUi {
     pub pretty_cache: Option<(u64, String)>,
     pub show_schema: bool,
     pub schema_filter: String,
+    /// GraphQL auto-introspection: URL as last seen, when it last changed (egui time, seconds),
+    /// and the URL the schema was last fetched for.
+    pub schema_url_seen: String,
+    pub schema_url_changed_at: f64,
+    pub schema_fetched_url: Option<String>,
     /// Scripts pane: true shows the post-response (test) script, false the pre-request script.
     pub script_post: bool,
     /// Scripts pane: hide the snippets column.

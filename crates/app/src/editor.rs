@@ -749,6 +749,11 @@ fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &m
     if fetch {
         actions.push(EditorAction::FetchSchema);
         tui.show_schema = true;
+        tui.schema_fetched_url = Some(g.url.clone());
+    } else if auto_introspect(ui, tui, &g.url, loading) {
+        // Postman fetches the schema on its own once the endpoint URL settles.
+        actions.push(EditorAction::FetchSchema);
+        tui.show_schema = true;
     }
 
     normalize_script_pane(tui);
@@ -814,6 +819,33 @@ fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &m
         RequestPane::Scripts => scripts_pane(ui, tui, &mut draft.scripts, ctx.scopes),
         _ => {}
     });
+}
+
+/// Seconds the URL must stay unchanged before the schema is fetched automatically.
+const INTROSPECT_DEBOUNCE: f64 = 0.8;
+
+/// Whether to fetch the schema now: the URL looks complete, has not changed for
+/// [`INTROSPECT_DEBOUNCE`] seconds and differs from the URL the schema was last fetched for.
+fn auto_introspect(ui: &Ui, tui: &mut TabUi, url: &str, loading: bool) -> bool {
+    let now = ui.input(|i| i.time);
+    if tui.schema_url_seen != url {
+        tui.schema_url_seen = url.to_string();
+        tui.schema_url_changed_at = now;
+    }
+    let url_ready = {
+        let u = url.trim();
+        !u.is_empty() && (u.contains("://") || u.starts_with("{{") || u.contains('.') || u.contains("localhost"))
+    };
+    if loading || !url_ready || tui.schema_fetched_url.as_deref() == Some(url) {
+        return false;
+    }
+    let waited = now - tui.schema_url_changed_at;
+    if waited < INTROSPECT_DEBOUNCE {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(INTROSPECT_DEBOUNCE - waited + 0.05));
+        return false;
+    }
+    tui.schema_fetched_url = Some(url.to_string());
+    true
 }
 
 fn schema_panel(ui: &mut Ui, schema: &GraphQlSchemaState, filter: &mut String, show: &mut bool) {
