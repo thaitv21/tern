@@ -132,7 +132,7 @@ impl Field {
 /// Parse a GraphQL document (operations, selections, fragments). Comments are dropped except
 /// inside raw argument/value text.
 pub fn parse(src: &str) -> Result<Document, String> {
-    let mut p = Parser { s: src, b: src.as_bytes(), i: 0 };
+    let mut p = Parser { s: src, b: src.as_bytes(), i: 0, depth: 0 };
     let mut definitions = Vec::new();
     loop {
         match p.peek() {
@@ -207,7 +207,13 @@ struct Parser<'a> {
     s: &'a str,
     b: &'a [u8],
     i: usize,
+    /// Current nesting of selection sets / list types (guards the recursion).
+    depth: usize,
 }
+
+/// Maximum nesting of selection sets or list types; deeper input is rejected instead of
+/// overflowing the stack.
+const MAX_NESTING: usize = 128;
 
 fn is_name_start(c: u8) -> bool {
     c == b'_' || c.is_ascii_alphabetic()
@@ -338,7 +344,7 @@ impl Parser<'_> {
                     depth -= 1;
                     if depth == 0 {
                         self.i += 1;
-                        return Ok(self.s[start..self.i - 1].to_string());
+                        return Ok(strip_comments(&self.s[start..self.i - 1]));
                     }
                 }
                 Some(_) => {}
@@ -371,12 +377,19 @@ impl Parser<'_> {
                 }
             }
         }
-        Ok(self.s[start..self.i].trim().to_string())
+        Ok(strip_comments(&self.s[start..self.i]).trim().to_string())
+    }
+
+    fn enter(&mut self) -> Result<(), String> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING { Err(self.err("nesting too deep")) } else { Ok(()) }
     }
 
     fn ty(&mut self) -> Result<String, String> {
         let mut t = if self.eat(b'[') {
+            self.enter()?;
             let inner = self.ty()?;
+            self.depth -= 1;
             self.expect(b']')?;
             format!("[{inner}]")
         } else {
@@ -404,12 +417,14 @@ impl Parser<'_> {
 
     fn selection_set(&mut self) -> Result<Vec<Selection>, String> {
         self.expect(b'{')?;
+        self.enter()?;
         let mut out = Vec::new();
         loop {
             match self.peek() {
                 None => return Err(self.err("unclosed selection set")),
                 Some(b'}') => {
                     self.i += 1;
+                    self.depth -= 1;
                     return Ok(out);
                 }
                 Some(b'.') => {
@@ -450,6 +465,38 @@ impl Parser<'_> {
         let selections = if self.peek() == Some(b'{') { Some(self.selection_set()?) } else { None };
         Ok(Field { alias, name, args, directives, selections })
     }
+}
+
+/// Drop `#` comments (outside strings) from raw text that is printed back inline, so a comment
+/// can never swallow a closing bracket once the text is reformatted. Line breaks are kept.
+fn strip_comments(raw: &str) -> String {
+    if !raw.contains('#') {
+        return raw.to_string();
+    }
+    let b = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let (mut i, mut from) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let mut p = Parser { s: raw, b, i, depth: 0 };
+                if p.skip_string().is_err() {
+                    break;
+                }
+                i = p.i;
+            }
+            b'#' => {
+                out.push_str(raw[from..i].trim_end_matches([' ', '\t']));
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                from = i;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&raw[from.min(raw.len())..]);
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -719,6 +766,8 @@ fn add_path(doc: &mut Document, schema: &GraphQlSchema, kind: OpKind, path: &[&s
         }
     };
     let Definition::Operation(op) = &mut doc.definitions[idx] else { unreachable!() };
+    // Names already in use: declared below, or referenced without a declaration.
+    let referenced = op_var_refs(op);
 
     let mut new_vars: Vec<(String, Value)> = Vec::new();
     let mut sels = &mut op.selections;
@@ -732,7 +781,7 @@ fn add_path(doc: &mut Document, schema: &GraphQlSchema, kind: OpKind, path: &[&s
                 let mut field = Field::new(&def.name);
                 let mut args = Vec::new();
                 for a in def.args.iter().filter(|a| a.type_name.ends_with('!')) {
-                    let var = unique_name(&a.name, |n| var_defs.iter().any(|v| v.name == n));
+                    let var = unique_name(&a.name, |n| referenced.contains(n) || var_defs.iter().any(|v| v.name == n));
                     var_defs.push(VarDef {
                         name: var.clone(),
                         ty: a.type_name.clone(),
@@ -884,7 +933,7 @@ fn var_refs(raw: &str, out: &mut HashSet<String>) {
     while i < b.len() {
         match b[i] {
             b'"' => {
-                let mut p = Parser { s: raw, b, i };
+                let mut p = Parser { s: raw, b, i, depth: 0 };
                 if p.skip_string().is_err() {
                     return;
                 }
@@ -1455,5 +1504,143 @@ mod tests {
         let mut refs = HashSet::new();
         var_refs("a: $x, b: \"$notvar\", c: [$y] # $z", &mut refs);
         assert_eq!(refs, HashSet::from(["x".to_string(), "y".to_string()]));
+    }
+
+    // ----- Adversarial inputs (review) -----
+
+    /// Parse every prefix and suffix (at char boundaries): must never panic, and whatever parses
+    /// must print stably.
+    fn no_panic_on_slices(src: &str) {
+        let bounds: Vec<usize> = src.char_indices().map(|(i, _)| i).chain([src.len()]).collect();
+        for &i in &bounds {
+            for part in [&src[..i], &src[i..]] {
+                if let Ok(doc) = parse(part) {
+                    let once = print(&doc);
+                    let twice = print(&parse(&once).unwrap_or_else(|e| panic!("reparse {part:?}: {e}\n{once}")));
+                    assert_eq!(once, twice, "unstable for {part:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slices_never_panic() {
+        no_panic_on_slices(
+            "\u{FEFF}query Q($a: String = \"Việt Nam 🇻🇳\", $b: [Int!] = [1, -2.5e3]) @x(y: \"}\") {\n  \
+             vn: country(code: \"VN\\\"}\" # c )\n) { name ...F ... on Country { code } }\n  \
+             b(s: \"\"\"block } ) \\\"\"\" 🎉\"\"\") @include(if: $a)\n}\n# trailing ü\n\
+             fragment F on Country { name # ¿\n }",
+        );
+        no_panic_on_slices("{ a(x: \"é\\é\") b(c: [\"]\", {d: \"{\"}]) }");
+        no_panic_on_slices("query ($ü: ID) { ü }");
+    }
+
+    #[test]
+    fn comments_inside_arguments_round_trip() {
+        assert_eq!(roundtrip_stable("{ a(x: 1 # note\n) { b } }"), "{\n  a(x: 1) {\n    b\n  }\n}");
+        assert_eq!(roundtrip_stable("{ a @include(if: true # why\n) }"), "{\n  a @include(if: true)\n}");
+        assert_eq!(roundtrip_stable("{ a(x: 1 # one\n  y: \"#2\" # two\n) }"), "{\n  a(x: 1\n  y: \"#2\")\n}");
+        roundtrip_stable("query Q($f: X = {a: 1 # c\n}) { a(x: $f) }");
+        // A `#` inside a string is not a comment.
+        assert_eq!(roundtrip_stable("{ a(s: \"#x\") }"), "{\n  a(s: \"#x\")\n}");
+    }
+
+    #[test]
+    fn brackets_and_quotes_inside_strings() {
+        let out = roundtrip_stable("{ a(s: \"{(})]\", t: \"\"\" } ) \\\"\"\" \"\"\") { b } }");
+        assert_eq!(out, "{\n  a(s: \"{(})]\", t: \"\"\" } ) \\\"\"\" \"\"\") {\n    b\n  }\n}");
+        assert!(parse("{ a(s: \"\"\" unterminated ) }").is_err());
+        assert!(parse("{ a(s: \"ends with backslash\\").is_err());
+    }
+
+    #[test]
+    fn unicode_and_bom() {
+        let out = roundtrip_stable("\u{FEFF}{ country(code: \"VN\", note: \"Việt Nam 🇻🇳\") { name } }");
+        assert_eq!(out, "{\n  country(code: \"VN\", note: \"Việt Nam 🇻🇳\") {\n    name\n  }\n}");
+        assert!(parse("{ tên }").is_err());
+        assert!(parse("query Q { a } 🎉").is_err());
+    }
+
+    #[test]
+    fn empty_and_blank_queries() {
+        for src in ["", "   ", "\n\n", ",,,", "# just a comment", "\u{FEFF}"] {
+            assert_eq!(parse(src).unwrap(), Document::default(), "{src:?}");
+        }
+        assert!(parse("{}").is_ok());
+        let (q, _) = run("  \n", "", OpKind::Query, &["continents", "name"]);
+        assert_eq!(q, "query MyQuery {\n  continents {\n    name\n  }\n}");
+        assert!(!is_selected(&Document::default(), OpKind::Query, &[]));
+        let mut doc = parse("{ continents { code } }").unwrap();
+        assert!(!toggle(&mut doc, &schema(), OpKind::Query, &[], &mut String::new()));
+    }
+
+    #[test]
+    fn deep_nesting_is_rejected_without_overflow() {
+        let deep = "{a".repeat(100_000);
+        assert!(parse(&deep).is_err());
+        let deep = format!("query($x: {}Int{}) {{ a }}", "[".repeat(100_000), "]".repeat(100_000));
+        assert!(parse(&deep).is_err());
+        // Reasonable depth still parses.
+        let ok = format!("{}{}", "{a".repeat(50), "}".repeat(50));
+        assert!(parse(&ok).is_ok());
+    }
+
+    #[test]
+    fn deeply_nested_path_on_and_off() {
+        let path = ["continents", "countries", "continent", "countries", "languages", "name"];
+        let (q, _) = run("", "", OpKind::Query, &path);
+        let doc = parse(&q).unwrap();
+        for n in 1..=path.len() {
+            assert!(is_selected(&doc, OpKind::Query, &path[..n]), "{:?}", &path[..n]);
+        }
+        let (q, _) = run(&q, "", OpKind::Query, &path);
+        assert_eq!(q, "");
+        // Path through a scalar is rejected.
+        let mut doc = Document::default();
+        assert!(!toggle(&mut doc, &schema(), OpKind::Query, &["continents", "name", "x"], &mut String::new()));
+        assert_eq!(doc, Document::default());
+    }
+
+    #[test]
+    fn new_variable_avoids_undeclared_references() {
+        // `$code` is referenced (though undeclared): the new variable must not reuse it.
+        let src = "query Q { continents { code } x: countries(filter: {code: {eq: $code}}) { name } }";
+        let (q, v) = run(src, "", OpKind::Query, &["country", "name"]);
+        assert!(q.starts_with("query Q($code2: ID!) {"), "{q}");
+        assert!(q.contains("country(code: $code2)"), "{q}");
+        assert_eq!(v, "{\n  \"code2\": \"\"\n}");
+    }
+
+    #[test]
+    fn variables_json_edge_cases() {
+        // Blank text becomes a JSON object.
+        let (_, v) = run("", "  \n ", OpKind::Query, &["country", "name"]);
+        assert_eq!(v, "{\n  \"code\": \"\"\n}");
+        // Non-object or invalid JSON is untouched.
+        for raw in ["null", "\"s\"", "42", "{\"a\": 1,}", "{ // c\n}", "{\"a\": {{token}}}"] {
+            let (_, v) = run("", raw, OpKind::Query, &["country", "name"]);
+            assert_eq!(v, raw);
+        }
+        // Key order and nested values are kept; unicode survives.
+        let (q, v) = run("", "{\"z\": [1, {\"b\": 2}], \"a\": \"Việt\"}", OpKind::Query, &["country", "name"]);
+        assert_eq!(
+            v,
+            "{\n  \"z\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ],\n  \"a\": \"Việt\",\n  \"code\": \"\"\n}"
+        );
+        let (_, v) = run(&q, &v, OpKind::Query, &["country"]);
+        assert_eq!(v, "{\n  \"z\": [\n    1,\n    {\n      \"b\": 2\n    }\n  ],\n  \"a\": \"Việt\"\n}");
+        // Removing when the JSON key is already gone leaves the text alone.
+        let (_, v) = run(&q, "{\"other\": 1}", OpKind::Query, &["country"]);
+        assert_eq!(v, "{\"other\": 1}");
+    }
+
+    #[test]
+    fn placeholders_by_type() {
+        let s = schema();
+        assert_eq!(placeholder(&s, "Int!"), Value::from(0));
+        assert_eq!(placeholder(&s, "Boolean"), Value::Bool(false));
+        assert_eq!(placeholder(&s, "[ID!]!"), Value::Array(vec![]));
+        assert_eq!(placeholder(&s, "ID!"), Value::String(String::new()));
+        assert_eq!(placeholder(&s, "CreateTodoInput!"), Value::Null);
     }
 }
