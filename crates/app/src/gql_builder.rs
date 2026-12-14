@@ -8,12 +8,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::editor::pane_header;
+use crate::editor::pane_header_row;
 use crate::tab::GraphQlSchemaState;
 use crate::theme::icon;
 use crate::theme::{self, pal};
 use egui::text::LayoutJob;
-use egui::{Align, FontId, Id, RichText, Sense, TextEdit, TextFormat, Ui};
+use egui::{FontId, Id, RichText, Sense, TextEdit, TextFormat, Ui};
 use serde_json::{Map, Value};
 use tern_protocols::graphql::{GqlType, GraphQlSchema};
 
@@ -1117,14 +1117,10 @@ pub fn explorer(
     show: &mut bool,
 ) {
     let p = pal(ui);
-    ui.add_space(2.0);
-    ui.horizontal(|ui| {
-        pane_header(ui, "SCHEMA");
-        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            if theme::icon_button(ui, icon::X, "Close schema").clicked() {
-                *show = false;
-            }
-        });
+    pane_header_row(ui, "SCHEMA", |ui| {
+        if theme::icon_button(ui, icon::X, "Close schema").clicked() {
+            *show = false;
+        }
     });
     match schema {
         GraphQlSchemaState::None => {}

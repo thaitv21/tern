@@ -715,6 +715,20 @@ pub(crate) fn pane_header(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(11.0).color(p.text_muted));
 }
 
+/// Height of a pane title row, so titles of side-by-side panes line up whatever their buttons.
+pub(crate) const PANE_HEADER_H: f32 = 26.0;
+
+/// Pane title row of a fixed height: muted caps title on the left, optional controls on the right,
+/// everything vertically centered.
+pub(crate) fn pane_header_row(ui: &mut Ui, text: &str, right: impl FnOnce(&mut Ui)) {
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(vec2(width, PANE_HEADER_H), egui::Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_size(vec2(width, PANE_HEADER_H));
+        pane_header(ui, text);
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), right);
+    });
+}
+
 pub fn graphql_editor(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec<EditorAction>) {
     // Per-tab widget state, see `http_editor`.
     ui.push_id(tab.id, |ui| graphql_editor_inner(ui, tab, ctx, actions));
@@ -775,54 +789,62 @@ fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &m
 
     let show_schema = tui.show_schema && !matches!(schema, GraphQlSchemaState::None);
     if show_schema && tui.pane == RequestPane::Query {
-        egui::Panel::right("gql_schema").resizable(true).default_size(280.0).show(ui, |ui| {
-            crate::gql_builder::explorer(
-                ui,
-                schema,
-                &mut g.query,
-                &mut g.variables,
-                &mut tui.schema_filter,
-                &mut tui.show_schema,
-            );
-        });
+        egui::Panel::left("gql_schema")
+            .resizable(true)
+            .default_size(300.0)
+            .frame(egui::Frame::NONE.inner_margin(Margin { left: 0, right: 10, top: 0, bottom: 0 }))
+            .show(ui, |ui| {
+                crate::gql_builder::explorer(
+                    ui,
+                    schema,
+                    &mut g.query,
+                    &mut g.variables,
+                    &mut tui.schema_filter,
+                    &mut tui.show_schema,
+                );
+            });
     }
     egui::ScrollArea::vertical().id_salt("gql_scroll").auto_shrink([false, false]).show(ui, |ui| match tui.pane {
         RequestPane::Query => {
-            ui.columns(2, |cols| {
-                pane_header(&mut cols[0], "QUERY");
-                let loaded = match &*schema {
-                    GraphQlSchemaState::Loaded(s) => Some(s),
-                    _ => None,
-                };
-                crate::gql_complete::query_editor(
-                    &mut cols[0],
-                    ("gql_query", tab_id),
-                    &mut g.query,
-                    loaded,
-                    Some(ctx.scopes),
-                    16,
-                );
+            // Keep the query column off the schema panel's separator.
+            let gap = if show_schema { 10.0 } else { 0.0 };
+            ui.horizontal_top(|ui| {
+                ui.add_space(gap);
+                ui.vertical(|ui| {
+                    ui.columns(2, |cols| {
+                        pane_header_row(&mut cols[0], "QUERY", |_| {});
+                        let loaded = match &*schema {
+                            GraphQlSchemaState::Loaded(s) => Some(s),
+                            _ => None,
+                        };
+                        crate::gql_complete::query_editor(
+                            &mut cols[0],
+                            ("gql_query", tab_id),
+                            &mut g.query,
+                            loaded,
+                            Some(ctx.scopes),
+                            16,
+                        );
 
-                cols[1].horizontal(|ui| {
-                    pane_header(ui, "GRAPHQL VARIABLES");
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        if link_button(ui, "Beautify").clicked()
-                            && let Some(p) = pretty_json(&g.variables)
-                        {
-                            g.variables = p;
-                        }
+                        pane_header_row(&mut cols[1], "GRAPHQL VARIABLES", |ui| {
+                            if link_button(ui, "Beautify").clicked()
+                                && let Some(p) = pretty_json(&g.variables)
+                            {
+                                g.variables = p;
+                            }
+                        });
+                        code_editor(&mut cols[1], "gql_vars", &mut g.variables, Lang::Json, Some(ctx.scopes), 12);
+                        cols[1].add_space(6.0);
+                        cols[1].horizontal(|ui| {
+                            ui.label(RichText::new("Operation name").size(12.0).color(pal(ui).text_muted));
+                            ui.add_sized(
+                                [180.0, 26.0],
+                                TextEdit::singleline(&mut g.operation_name)
+                                    .align(egui::Align2::LEFT_CENTER)
+                                    .hint_text("optional"),
+                            );
+                        });
                     });
-                });
-                code_editor(&mut cols[1], "gql_vars", &mut g.variables, Lang::Json, Some(ctx.scopes), 12);
-                cols[1].add_space(6.0);
-                cols[1].horizontal(|ui| {
-                    ui.label(RichText::new("Operation name").size(12.0).color(pal(ui).text_muted));
-                    ui.add_sized(
-                        [180.0, 26.0],
-                        TextEdit::singleline(&mut g.operation_name)
-                            .align(egui::Align2::LEFT_CENTER)
-                            .hint_text("optional"),
-                    );
                 });
             });
         }
