@@ -816,7 +816,9 @@ pub(crate) fn opens_on(text: &str, cursor: usize, typed: char) -> bool {
     let before: Vec<char> = text.chars().take(cursor).collect();
     match typed {
         '.' => before.ends_with(&['.', '.', '.']),
-        ' ' | '\n' | '\t' => {
+        // Not on a newline: Enter right after `{` must leave a blank line to type in, instead of
+        // opening the popup and letting the next Enter accept a field. Ctrl+Space still works.
+        ' ' | '\t' => {
             before.iter().rev().find(|c| !c.is_whitespace()).is_some_and(|c| matches!(c, '{' | '(' | ':' | ','))
         }
         _ => false,
@@ -1132,7 +1134,7 @@ mod tests {
     fn auto_open_triggers() {
         assert!(opens_on("{ c", 3, 'c'));
         assert!(opens_on("{ ", 2, ' '));
-        assert!(opens_on("{\n", 2, '\n'));
+        assert!(!opens_on("{\n", 2, '\n'));
         assert!(opens_on("f(code: ", 8, ' '));
         assert!(opens_on("f(", 2, '('));
         assert!(opens_on("{ ...", 5, '.'));

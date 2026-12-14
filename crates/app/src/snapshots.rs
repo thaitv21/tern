@@ -9,6 +9,7 @@ use crate::exec::ExecOutput;
 use crate::session_ui::SessionState;
 use crate::tab::{RequestPane, ResponsePane};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use std::path::PathBuf;
 use tern_core::model::*;
 use tern_protocols::session::{Direction, Message, Payload, SessionEvent, channel, noop_waker};
@@ -190,6 +191,23 @@ fn scenes(dark: bool) {
         );
     }
     shot(&mut h, "06b-graphql-schema-dark");
+
+    // 6c. Builder: select countries → name via the model, then autocomplete inside the selection.
+    {
+        let st = &mut h.state_mut().state;
+        let i = st.active;
+        if let tern_core::model::RequestKind::GraphQl(g) = &mut st.tabs[i].draft.kind {
+            g.query = "query {\n  countries {\n    code\n    ".into();
+        }
+    }
+    h.run_steps(2);
+    let has_editor = h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).next().is_some();
+    if has_editor {
+        h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).next().unwrap().focus();
+        h.run_steps(1);
+        h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).next().unwrap().type_text("na");
+    }
+    shot(&mut h, "06c-graphql-autocomplete-dark");
 
     // 7. gRPC new tab.
     h.state_mut().state.new_tab(Protocol::Grpc);

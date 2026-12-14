@@ -723,6 +723,7 @@ pub fn graphql_editor(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut
 fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &mut Vec<EditorAction>) {
     header_row(ui, tab, ctx, actions, true);
     let running = tab.running.is_some();
+    let tab_id = tab.id;
     let Tab { draft, ui: tui, schema, .. } = tab;
     let RequestKind::GraphQl(g) = &mut draft.kind else { return };
     let loading = matches!(schema, GraphQlSchemaState::Loading(_));
@@ -795,7 +796,7 @@ fn graphql_editor_inner(ui: &mut Ui, tab: &mut Tab, ctx: &EditorCtx, actions: &m
                 };
                 crate::gql_complete::query_editor(
                     &mut cols[0],
-                    "gql_query",
+                    ("gql_query", tab_id),
                     &mut g.query,
                     loaded,
                     Some(ctx.scopes),
