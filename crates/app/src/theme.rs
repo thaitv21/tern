@@ -477,3 +477,25 @@ pub fn combo_caret(ui: &Ui, rect: egui::Rect, visuals: &egui::style::WidgetVisua
         visuals.fg_stroke.color,
     );
 }
+
+/// Loading spinner that repaints at ~20 fps instead of egui's every-frame spinner: a spinner is
+/// often on screen for seconds (requests, schema fetches, runs) and 60 fps burns ~25% CPU.
+pub fn spinner(ui: &mut Ui) -> Response {
+    let p = pal(ui);
+    let size = ui.spacing().interact_size.y * 0.7;
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let t = ui.input(|i| i.time);
+        let start = (t * std::f64::consts::TAU * 0.9) as f32;
+        let radius = size / 2.0 - 1.5;
+        let points: Vec<egui::Pos2> = (0..=24)
+            .map(|i| {
+                let a = start + i as f32 / 24.0 * std::f32::consts::TAU * 0.75;
+                rect.center() + radius * vec2(a.cos(), a.sin())
+            })
+            .collect();
+        ui.painter().add(egui::Shape::line(points, Stroke::new(2.0, p.text_muted)));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    resp
+}

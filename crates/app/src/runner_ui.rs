@@ -527,7 +527,7 @@ fn results_view(ui: &mut Ui, w: &mut RunnerWindow, action: &mut Option<Action>) 
     ui.horizontal(|ui| {
         ui.label(RichText::new(&w.run_name).size(14.0).strong().color(p.text));
         if running {
-            ui.spinner();
+            crate::theme::spinner(ui);
             let total = w.started.map(|(r, it, _)| r * it as usize).unwrap_or(0);
             ui.label(RichText::new(format!("Running… {}/{total}", w.results.len())).color(p.text_muted));
         } else if let Some((_, cancelled)) = &w.summary {

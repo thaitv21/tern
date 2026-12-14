@@ -1126,7 +1126,7 @@ pub fn explorer(
         GraphQlSchemaState::None => {}
         GraphQlSchemaState::Loading(_) => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                crate::theme::spinner(ui);
                 ui.label(RichText::new("Fetching schema…").color(p.text_muted));
             });
         }

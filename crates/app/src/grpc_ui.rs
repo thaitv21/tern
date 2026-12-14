@@ -324,7 +324,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, idx: usize) {
                 match last {
                     None if call.is_some() => {
                         response_title_row(ui, |ui| {
-                            ui.spinner();
+                            crate::theme::spinner(ui);
                             ui.label(RichText::new("Calling…").size(12.0).color(p.text_muted));
                         });
                         theme::hline(ui);
@@ -387,7 +387,7 @@ fn method_picker(ui: &mut Ui, r: &mut GrpcRequest, grpc: &GrpcState, width: f32,
             if services.is_empty() {
                 if grpc.loading.is_some() {
                     ui.horizontal(|ui| {
-                        ui.spinner();
+                        crate::theme::spinner(ui);
                         ui.label(RichText::new("Loading services…").color(p.text_muted));
                     });
                 } else {
@@ -488,7 +488,7 @@ fn service_definition(ui: &mut Ui, r: &mut GrpcRequest, grpc: &GrpcState, do_loa
             *do_load = true;
         }
         if grpc.loading.is_some() {
-            ui.spinner();
+            crate::theme::spinner(ui);
             ui.label(RichText::new("Loading…").size(12.0).color(p.text_muted));
         } else if let Some(e) = &grpc.schema_error {
             ui.label(RichText::new(e).size(12.0).color(p.danger));

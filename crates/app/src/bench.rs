@@ -1,0 +1,226 @@
+//! Headless frame-time benchmark of heavy screens (no GPU: egui logic, layout and tessellation).
+//!
+//! Run with: `cargo test --release -p tern bench -- --ignored --nocapture`
+//! Prints the average and p95 CPU time per frame of each scene, plus the first (cold) frame.
+
+use crate::app::TernApp;
+use crate::exec::ExecOutput;
+use crate::session_ui::SessionState;
+use crate::tab::{GraphQlSchemaState, ResponsePane};
+use egui_kittest::Harness;
+use std::time::{Duration, Instant};
+use tern_core::history::HistoryEntry;
+use tern_core::model::*;
+use tern_protocols::graphql::{GqlArg, GqlField, GqlType, GraphQlSchema};
+use tern_protocols::session::{Direction, Message, Payload, SessionEvent, channel, noop_waker};
+
+const FRAMES: usize = 60;
+
+fn harness(tmp: &std::path::Path) -> Harness<'static, TernApp> {
+    let settings = serde_json::json!({ "workspace_path": tmp.join("ws"), "theme": "dark", "history_enabled": true });
+    let path = tmp.join("settings.json");
+    std::fs::write(&path, settings.to_string()).unwrap();
+    // SAFETY: set before the app (and any other thread) reads it.
+    unsafe { std::env::set_var("TERN_SETTINGS", &path) };
+    Harness::builder().with_size([1400.0, 880.0]).with_pixels_per_point(2.0).build_eframe(|cc| TernApp::new(cc))
+}
+
+/// Run frames and report (cold first frame, average, p95) in milliseconds.
+fn measure(h: &mut Harness<'static, TernApp>, name: &str) -> (f64, f64, f64) {
+    let t = Instant::now();
+    h.step();
+    let cold = t.elapsed();
+    // Warm up caches.
+    for _ in 0..5 {
+        h.step();
+    }
+    let mut times: Vec<Duration> = (0..FRAMES)
+        .map(|_| {
+            let t = Instant::now();
+            h.step();
+            t.elapsed()
+        })
+        .collect();
+    times.sort();
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let avg = ms(times.iter().sum::<Duration>()) / FRAMES as f64;
+    let p95 = ms(times[FRAMES * 95 / 100]);
+    println!("{name:<34} cold {:>8.2} ms   avg {avg:>7.2} ms   p95 {p95:>7.2} ms", ms(cold));
+    (ms(cold), avg, p95)
+}
+
+fn big_json(target_bytes: usize) -> Vec<u8> {
+    let mut items = vec![];
+    let mut size = 0;
+    let mut i = 0;
+    while size < target_bytes {
+        let v = serde_json::json!({
+            "id": i, "name": format!("Item number {i}"), "active": i % 2 == 0, "price": i as f64 * 1.25,
+            "tags": ["alpha", "beta", "gamma"], "nested": {"a": i, "b": format!("text-{i}"), "c": null}
+        });
+        size += v.to_string().len() + 40;
+        items.push(v);
+        i += 1;
+    }
+    serde_json::to_vec_pretty(&serde_json::json!({ "data": items })).unwrap()
+}
+
+fn response(body: Vec<u8>) -> ExecOutput {
+    use tern_protocols::http::HttpResponse;
+    ExecOutput {
+        at: chrono::Local::now(),
+        resolved: None,
+        result: Ok(HttpResponse {
+            status: 200,
+            status_text: "OK".into(),
+            version: "HTTP/1.1".into(),
+            url: "http://bench.local/items".into(),
+            headers: vec![("content-type".into(), "application/json".into())],
+            cookies: vec![],
+            size: body.len() as u64,
+            body: body.into(),
+            elapsed: Duration::from_millis(42),
+        }),
+        tests: vec![],
+        console: vec![],
+        script_error: None,
+        scopes: Default::default(),
+        next_request: Default::default(),
+    }
+}
+
+fn http_tab_with_body(h: &mut Harness<'static, TernApp>, body: Vec<u8>) {
+    let st = &mut h.state_mut().state;
+    st.new_tab(Protocol::Http);
+    let i = st.active;
+    st.tabs[i].last = Some(response(body));
+    st.tabs[i].ui.response_pane = ResponsePane::Body;
+    st.tabs[i].generation += 1;
+}
+
+fn big_schema(types: usize, fields: usize) -> GraphQlSchema {
+    let mut all = vec![];
+    let field = |n: String, ty: String, args: Vec<GqlArg>| GqlField {
+        name: n,
+        type_name: ty,
+        description: "A field".into(),
+        args,
+    };
+    let query_fields = (0..types)
+        .map(|t| {
+            field(
+                format!("type{t}List"),
+                format!("[Type{t}!]!"),
+                vec![GqlArg { name: "id".into(), type_name: "ID".into() }],
+            )
+        })
+        .collect();
+    all.push(GqlType { name: "Query".into(), kind: "OBJECT".into(), fields: query_fields, ..Default::default() });
+    for t in 0..types {
+        let mut fs: Vec<GqlField> = (0..fields).map(|f| field(format!("field{f}"), "String".into(), vec![])).collect();
+        fs.push(field("next".into(), format!("Type{}", (t + 1) % types), vec![]));
+        all.push(GqlType {
+            name: format!("Type{t}"),
+            kind: "OBJECT".into(),
+            description: "A type".into(),
+            fields: fs,
+            ..Default::default()
+        });
+    }
+    all.push(GqlType { name: "String".into(), kind: "SCALAR".into(), ..Default::default() });
+    all.push(GqlType { name: "ID".into(), kind: "SCALAR".into(), ..Default::default() });
+    GraphQlSchema { query_type: Some("Query".into()), types: all, ..Default::default() }
+}
+
+#[test]
+#[ignore = "benchmark; run manually with --release"]
+fn bench_frames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    println!("\n== Tern frame benchmark ({FRAMES} frames per scene, 1400x880 @2x) ==");
+
+    measure(&mut h, "welcome screen");
+
+    http_tab_with_body(&mut h, big_json(200 * 1024));
+    measure(&mut h, "HTTP response 200 KB JSON");
+
+    http_tab_with_body(&mut h, big_json(2 * 1024 * 1024));
+    measure(&mut h, "HTTP response 2 MB JSON");
+
+    // WebSocket log with 5000 messages.
+    {
+        let st = &mut h.state_mut().state;
+        st.new_tab(Protocol::WebSocket);
+        let (handle, side) = channel(noop_waker());
+        side.emit(SessionEvent::Connected { info: "bench".into() });
+        std::mem::forget(side);
+        let mut s = SessionState::new(handle);
+        for i in 0..5000 {
+            let dir = if i % 2 == 0 { Direction::Out } else { Direction::In };
+            s.log.push(Message::new(
+                dir,
+                None,
+                Payload::Text(format!("{{\"seq\": {i}, \"msg\": \"hello world {i}\"}}")),
+            ));
+        }
+        let i = st.active;
+        st.tabs[i].session = Some(s);
+    }
+    measure(&mut h, "WebSocket log 5000 messages");
+
+    // GraphQL with a large schema and the explorer open.
+    {
+        let st = &mut h.state_mut().state;
+        st.new_tab(Protocol::GraphQl);
+        let i = st.active;
+        if let RequestKind::GraphQl(g) = &mut st.tabs[i].draft.kind {
+            g.url = "http://bench.local/graphql".into();
+            let mut q = String::from("query Big {\n");
+            for t in 0..40 {
+                q.push_str(&format!("  type{t}List {{\n    field0\n    field1\n    next {{ field2 }}\n  }}\n"));
+            }
+            q.push_str("}\n");
+            g.query = q;
+        }
+        st.tabs[i].schema = GraphQlSchemaState::Loaded(big_schema(400, 25));
+        st.tabs[i].ui.show_schema = true;
+        st.tabs[i].ui.schema_fetched_url = Some("http://bench.local/graphql".into());
+    }
+    measure(&mut h, "GraphQL 400-type schema + builder");
+
+    // Sidebar: 40 collections x 50 requests, all expanded.
+    {
+        let ctx = h.ctx.clone();
+        let st = &mut h.state_mut().state;
+        for c in 0..40 {
+            let mut coll = Collection { name: format!("Collection {c}"), ..Default::default() };
+            for r in 0..50 {
+                let mut kind = Protocol::Http.new_kind();
+                if let RequestKind::Http(hr) = &mut kind {
+                    hr.url = format!("https://api.example.com/v1/resource{c}/{r}");
+                }
+                coll.items.push(Item::Request(Request::new(format!("Request {c}-{r}"), kind)));
+            }
+            let id = coll.id;
+            let _ = st.workspace.add_collection(coll);
+            ctx.data_mut(|d| d.insert_persisted(egui::Id::unique(("sidebar-open", id)), true));
+        }
+    }
+    measure(&mut h, "Sidebar 2000 requests expanded");
+
+    // History: 1000 entries.
+    {
+        let st = &mut h.state_mut().state;
+        for i in 0..1000 {
+            let mut kind = Protocol::Http.new_kind();
+            if let RequestKind::Http(hr) = &mut kind {
+                hr.url = format!("https://api.example.com/v1/items/{i}?page={i}");
+            }
+            let mut e = HistoryEntry::new(Request::new(format!("History {i}"), kind));
+            e.status = Some(200);
+            let _ = st.history.append(e);
+        }
+        st.sidebar.section = crate::state::SidebarSection::History;
+    }
+    measure(&mut h, "History 1000 entries");
+}

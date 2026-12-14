@@ -78,9 +78,21 @@ impl TernApp {
     }
 }
 
+/// `TERN_DEBUG_REPAINT=1` logs why each frame was repainted (idle CPU investigations).
+fn debug_repaint() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("TERN_DEBUG_REPAINT").is_some())
+}
+
 impl eframe::App for TernApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let TernApp { state, shell } = self;
+        if debug_repaint() {
+            let causes = ui.ctx().repaint_causes();
+            if !causes.is_empty() {
+                eprintln!("[repaint] {causes:?}");
+            }
+        }
         state.poll();
         shortcuts(state, shell);
         let p = pal(ui);

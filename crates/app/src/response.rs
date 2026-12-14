@@ -160,7 +160,7 @@ fn loading(ui: &mut Ui, p: &Palette) -> bool {
     let mut cancel = false;
     ui.add_space((ui.available_height() * 0.25).clamp(24.0, 120.0));
     ui.vertical_centered(|ui| {
-        ui.spinner();
+        crate::theme::spinner(ui);
         ui.add_space(8.0);
         ui.label(RichText::new("Sending request…").color(p.text_muted));
         ui.add_space(8.0);
