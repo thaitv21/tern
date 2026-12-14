@@ -189,6 +189,9 @@ struct Sel {
     cond: Option<String>,
     /// Directive name, owner of a following `(`.
     directive: Option<String>,
+    /// After `...` not followed by a fragment name: a following `{` (possibly after
+    /// directives) opens an inline fragment on the same type.
+    inline: bool,
     st: SelSt,
 }
 
@@ -236,7 +239,15 @@ enum Frame {
 }
 
 fn new_sel(ty: Option<String>) -> Frame {
-    Frame::Sel(Sel { ty, selected: Vec::new(), last_field: None, cond: None, directive: None, st: SelSt::Normal })
+    Frame::Sel(Sel {
+        ty,
+        selected: Vec::new(),
+        last_field: None,
+        cond: None,
+        directive: None,
+        inline: false,
+        st: SelSt::Normal,
+    })
 }
 
 fn new_fields(kind: FieldsKind) -> Frame {
@@ -323,9 +334,15 @@ fn analyze(toks: &[(usize, Tok)], schema: Option<&GraphQlSchema>) -> Analysis {
                 Tok::Spread => {
                     sel.st = SelSt::Spread;
                     sel.last_field = None;
+                    sel.cond = None;
+                    sel.inline = true;
                 }
                 Tok::Name(n) => match sel.st {
-                    SelSt::Spread => sel.st = if n == "on" { SelSt::On } else { SelSt::Normal },
+                    SelSt::Spread => {
+                        // `...Name` is a fragment spread, not an inline fragment.
+                        sel.inline = n == "on";
+                        sel.st = if n == "on" { SelSt::On } else { SelSt::Normal };
+                    }
                     SelSt::On => {
                         sel.cond = Some(n.clone());
                         sel.st = SelSt::Normal;
@@ -339,6 +356,7 @@ fn analyze(toks: &[(usize, Tok)], schema: Option<&GraphQlSchema>) -> Analysis {
                         sel.selected.push(n.clone());
                         sel.cond = None;
                         sel.directive = None;
+                        sel.inline = false;
                         sel.st = SelSt::Normal;
                     }
                 },
@@ -360,7 +378,7 @@ fn analyze(toks: &[(usize, Tok)], schema: Option<&GraphQlSchema>) -> Analysis {
                 Tok::Punct('{') => {
                     let child = if let Some(c) = sel.cond.take() {
                         Some(c)
-                    } else if sel.st == SelSt::Spread {
+                    } else if sel.inline {
                         // `... {` / `... @dir {`: inline fragment on the same type.
                         sel.ty.clone()
                     } else {
@@ -369,6 +387,7 @@ fn analyze(toks: &[(usize, Tok)], schema: Option<&GraphQlSchema>) -> Analysis {
                     };
                     sel.last_field = None;
                     sel.directive = None;
+                    sel.inline = false;
                     sel.st = SelSt::Normal;
                     push = Some(new_sel(child));
                 }
@@ -735,6 +754,10 @@ pub(crate) fn complete(text: &str, cursor: usize, schema: Option<&GraphQlSchema>
     let Analysis { frames, vars } = analyze(&toks, schema);
     let items = match frames.last()? {
         Frame::VarDefs(_) if dollar => return None,
+        Frame::Fields(f) if dollar && f.after_colon => {
+            value_candidates(schema, expected_type(schema, f).as_deref(), &vars, true)
+        }
+        Frame::List { item } if dollar => value_candidates(schema, item.as_deref(), &vars, true),
         _ if dollar => value_candidates(schema, None, &vars, true),
         Frame::Doc(st) => match st {
             DocSt::Idle if prefix.is_empty() && !manual => return None,
@@ -760,7 +783,8 @@ pub(crate) fn complete(text: &str, cursor: usize, schema: Option<&GraphQlSchema>
             SelSt::At => directive_candidates(),
             SelSt::Normal | SelSt::Alias => {
                 let s = schema?;
-                let ty = s.get(sel.ty.as_deref()?)?;
+                // A `{` after a scalar/enum field has nothing to select.
+                let ty = s.get(sel.ty.as_deref()?).filter(|t| is_composite(t))?;
                 selection_candidates(s, ty, bare, &sel.selected)
             }
         },
@@ -1115,5 +1139,148 @@ mod tests {
         assert!(!opens_on("{ ..", 4, '.'));
         assert!(!opens_on("{ name ", 7, ' '));
         assert!(!opens_on("{ }", 3, '}'));
+    }
+
+    // ---- Adversarial inputs (review) ----
+
+    /// Every cursor position of every input, manual or not: no panic, ranges inside the text.
+    #[test]
+    fn never_panics_at_any_cursor() {
+        let s = schema();
+        let inputs = [
+            "",
+            " ",
+            "\n",
+            "{",
+            "}",
+            "}}}))]] { cou",
+            "\"",
+            "\"\"",
+            "\"\"\"",
+            "\"\"\"\"",
+            "\\",
+            "#",
+            "$",
+            "@",
+            "...",
+            ". .. ....",
+            "-",
+            "-1.5e+3abc",
+            "query Q($a: [[ID!]!]! = [[\"x\"]], $b: CountryFilterInput = { code: { eq: \"{\" } }) { a }",
+            "{ country(code: \"Việt Nam 🇻🇳\") { name } } # 日本語 { ",
+            "{ cöuntry(cöde: ñ) { ñame } }",
+            "{ search(text: \"\"\"a \\\"\"\" b { \"\"\") { ... on Country { name } } }",
+            "{\r\n  countries {\r\n    name # c\r\n  }\r\n}",
+            "fragment F on Country { ...G ... on Continent { name } ... @include(if: $x) { code } }",
+            "mutation { createTodo(input: { title: \"t\", status: ACTIVE, tags: [1, 2, [3]] }) { id } }",
+            "{ a: b: c: d( e: f: { g: [ { h: $i } ] } ) @x @y(z: 1) { } }",
+            "\"unterminated\n{ countries { ",
+            "\"\"\"unterminated block\n{ countries { ",
+            "query query { query } fragment fragment on on { on }",
+        ];
+        for input in inputs {
+            let n = input.chars().count();
+            for cursor in 0..=n + 2 {
+                for manual in [false, true] {
+                    for sch in [Some(&s), None] {
+                        if let Some(c) = complete(input, cursor, sch, manual) {
+                            assert!(c.range.start <= c.range.end && c.range.end <= n, "{input:?} @ {cursor}: {c:?}");
+                            for item in &c.items {
+                                assert!(item.cursor <= item.insert.chars().count(), "{item:?}");
+                                let mut t = input.to_string();
+                                let at = apply(&mut t, c.range.clone(), item);
+                                assert!(at <= t.chars().count());
+                            }
+                        }
+                    }
+                }
+                for typed in ['a', ' ', '\n', '.', '{', '(', 'é', '🇻'] {
+                    let _ = opens_on(input, cursor, typed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn brackets_inside_strings_and_comments_are_ignored() {
+        assert!(has(&labels("{ country(code: \"{ { { (\") { "), &["capital"]));
+        assert!(has(&labels("{ country(code: \"\\\" } }\") { "), &["capital"]), "escaped quote");
+        assert!(
+            has(&labels("{ search(text: \"\"\"a \\\"\"\" } \"\" }\"\"\") { "), &["... on Country"]),
+            "block string"
+        );
+        assert!(has(&labels("{ # } } }\n  countries { "), &["capital"]));
+        assert!(has(&labels("{\r\n  countries { # }\r\n    "), &["capital"]), "CRLF comment");
+        // Cursor inside a block string spanning lines, and right inside `""`.
+        assert!(labels("{ search(text: \"\"\"\n  { cou").is_empty());
+        assert!(labels("{ country(code: \"|\") { name } }").is_empty());
+        assert!(labels("{ countries # cou|").is_empty());
+    }
+
+    #[test]
+    fn unicode_text_uses_char_indices() {
+        let s = schema();
+        let text = "{ country(code: \"Việt Nam 🇻🇳\") { cap } }";
+        let cursor = text.chars().position(|c| c == 'p').unwrap() + 1;
+        let c = complete(text, cursor, Some(&s), false).unwrap();
+        assert_eq!(c.items[0].label, "capital");
+        let mut t = text.to_string();
+        let at = apply(&mut t, c.range.clone(), &c.items[0]);
+        assert_eq!(t, "{ country(code: \"Việt Nam 🇻🇳\") { capital } }");
+        assert_eq!(t.chars().nth(at - 1), Some('l'));
+        // Non-ASCII outside strings is not a name: no panic, no bogus context.
+        assert!(has(&labels("{ ñ countries { "), &["capital"]));
+    }
+
+    #[test]
+    fn cursor_at_text_start_end_and_empty_query() {
+        let s = schema();
+        assert!(complete("", 0, Some(&s), false).is_none_or(|c| c.items.is_empty()));
+        let c = complete("", 0, Some(&s), true).unwrap();
+        assert_eq!(c.range, 0..0);
+        assert!(!c.items.is_empty());
+        // Start of a non-empty document: top level.
+        let c = complete("{ countries }", 0, Some(&s), true).unwrap();
+        assert!(c.items.iter().any(|i| i.label == "query"));
+        // Cursor past the end is clamped.
+        let c = complete("{ cou", 99, Some(&s), false).unwrap();
+        assert_eq!(c.range, 2..5);
+        // Cursor at the very end after closing everything: top level again.
+        assert_eq!(labels("{ countries { name } }\nq"), vec!["query"]);
+    }
+
+    #[test]
+    fn deeply_nested_paths() {
+        let l = labels("query { countries { continent { countries { languages { ");
+        assert_eq!(l, vec!["code", "name", "__typename"]);
+        let l = labels("query A { a } mutation B($t: String!) { createTodo(input: { title: $t }) { ");
+        assert!(has(&l, &["id", "title", "status"]), "{l:?}");
+        let l = labels("fragment F on Country { continent { countries { ");
+        assert!(has(&l, &["capital"]), "{l:?}");
+        // Unknown field: no type, nothing to offer (and no panic).
+        assert!(labels("{ nope { ").is_empty());
+        // Stray closing brackets at the top level do not break later operations.
+        assert!(has(&labels("} ) ] { cou"), &["country"]));
+    }
+
+    #[test]
+    fn inline_fragment_with_directive_keeps_the_type() {
+        let l = labels("query Q($b: Boolean!) { countries { ... @include(if: $b) { ");
+        assert!(has(&l, &["capital", "languages"]), "{l:?}");
+        let l = labels("query Q($b: Boolean!) { search(text: \"x\") { ... on Country @skip(if: $b) { ");
+        assert!(has(&l, &["capital"]), "{l:?}");
+        // A named spread is not an inline fragment.
+        let l = labels("{ countries { ...Parts name { ");
+        assert!(l.is_empty(), "{l:?}");
+    }
+
+    #[test]
+    fn variable_definitions_with_defaults() {
+        let text = "query Q($f: CountryFilterInput = { code: { eq: \"}\" } }, $c: ID! = \"VN\", $l: [ID!] = [\"a\"]) { country(code: ";
+        assert_eq!(labels(text), vec!["$c", "$l"]);
+        assert_eq!(labels(&format!("{text}$")), vec!["$c", "$l", "$f"]);
+        // Default value position and `$` while declaring: nothing.
+        assert!(labels("query Q($c: ID = ").is_empty());
+        assert!(labels("query Q($c: ID, $").is_empty());
     }
 }
