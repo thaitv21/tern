@@ -13,9 +13,9 @@ on:
         description: Tag to build (must exist)
         required: true
       platforms:
-        description: Comma-separated platforms to build (linux, windows, macos)
+        description: Comma-separated platforms to build (linux, linux-arm64, windows, macos)
         required: false
-        default: linux,windows,macos
+        default: linux,linux-arm64,windows,macos
 
 permissions:
   contents: write
@@ -33,10 +33,11 @@ jobs:
     steps:
       - id: plan
         env:
-          PLATFORMS: ${{ inputs.platforms || 'linux,windows,macos' }}
+          PLATFORMS: ${{ inputs.platforms || 'linux,linux-arm64,windows,macos' }}
         run: |
           ALL='[
             {"name": "Linux x86_64", "platform": "linux", "os": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"},
+            {"name": "Linux ARM64", "platform": "linux-arm64", "os": "ubuntu-22.04-arm", "target": "aarch64-unknown-linux-gnu"},
             {"name": "Windows x86_64", "platform": "windows", "os": "windows-latest", "target": "x86_64-pc-windows-msvc"},
             {"name": "macOS Apple silicon", "platform": "macos", "os": "macos-14", "target": "aarch64-apple-darwin"},
             {"name": "macOS Intel", "platform": "macos", "os": "macos-14", "target": "x86_64-apple-darwin"}
@@ -78,10 +79,11 @@ jobs:
         run: cargo build --release -p tern --target ${{ matrix.target }}
 
       - name: Package (Linux)
-        if: matrix.platform == 'linux'
+        if: startsWith(matrix.platform, 'linux')
         run: |
           VERSION=${TAG#v}
-          NAME=Tern-$VERSION-linux-x86_64
+          ARCH=$([ "${{ matrix.target }}" = aarch64-unknown-linux-gnu ] && echo arm64 || echo x86_64)
+          NAME=Tern-$VERSION-linux-$ARCH
           BIN=target/${{ matrix.target }}/release/tern
           mkdir -p dist/$NAME
           cp $BIN dist/$NAME/tern
