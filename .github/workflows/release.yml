@@ -1,0 +1,131 @@
+# Builds Tern for Linux, Windows and macOS and attaches the archives to a GitHub release.
+#
+# - Pushing a tag `v*` builds every platform and creates the release if it does not exist yet.
+# - "Run workflow" (workflow_dispatch) builds an existing tag, optionally for some platforms only.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build (must exist)
+        required: true
+      platforms:
+        description: Comma-separated platforms to build (linux, windows, macos)
+        required: false
+        default: linux,windows,macos
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          PLATFORMS: ${{ inputs.platforms || 'linux,windows,macos' }}
+        run: |
+          ALL='[
+            {"name": "Linux x86_64", "platform": "linux", "os": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"},
+            {"name": "Windows x86_64", "platform": "windows", "os": "windows-latest", "target": "x86_64-pc-windows-msvc"},
+            {"name": "macOS Apple silicon", "platform": "macos", "os": "macos-14", "target": "aarch64-apple-darwin"},
+            {"name": "macOS Intel", "platform": "macos", "os": "macos-14", "target": "x86_64-apple-darwin"}
+          ]'
+          WANTED=$(jq -nc --arg p "$PLATFORMS" '$p | split(",") | map(gsub("\\s"; ""))')
+          echo "matrix=$(jq -c --argjson w "$WANTED" '{include: map(select(.platform as $x | $w | index($x)))}' <<<"$ALL")" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install NASM (Windows, for aws-lc)
+        if: matrix.platform == 'windows'
+        uses: ilammy/setup-nasm@v1
+
+      - name: Test
+        # The Intel macOS build is cross-compiled; its tests run on the Apple silicon job.
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --workspace
+
+      - name: Build (Linux, Windows)
+        if: matrix.platform != 'macos'
+        run: cargo build --release -p tern --target ${{ matrix.target }}
+
+      - name: Package (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          VERSION=${TAG#v}
+          NAME=Tern-$VERSION-linux-x86_64
+          BIN=target/${{ matrix.target }}/release/tern
+          mkdir -p dist/$NAME
+          cp $BIN dist/$NAME/tern
+          $BIN --write-icon dist/$NAME/tern.png 256
+          cat > dist/$NAME/tern.desktop <<EOF
+          [Desktop Entry]
+          Type=Application
+          Name=Tern
+          Comment=Native API client
+          Exec=tern
+          Icon=tern
+          Categories=Development;Network;
+          EOF
+          cp README.md dist/$NAME/
+          tar -C dist -czf dist/$NAME.tar.gz $NAME
+          echo "ASSET=dist/$NAME.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Package (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $name = "Tern-$version-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/tern.exe" "dist/$name/Tern.exe"
+          Copy-Item README.md "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          "ASSET=dist/$name.zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build and package (macOS)
+        if: matrix.platform == 'macos'
+        run: |
+          VERSION=${TAG#v}
+          ARCH=$([ "${{ matrix.target }}" = aarch64-apple-darwin ] && echo arm64 || echo x86_64)
+          ./scripts/bundle-macos.sh ${{ matrix.target }}
+          mkdir -p dist
+          ditto -c -k --keepParent target/${{ matrix.target }}/release/Tern.app dist/Tern-$VERSION-macos-$ARCH.zip
+          echo "ASSET=dist/Tern-$VERSION-macos-$ARCH.zip" >> "$GITHUB_ENV"
+
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Tern ${TAG#v}" --generate-notes || true
+          gh release upload "$TAG" "$ASSET" --clobber
+          sha256sum "$ASSET" 2>/dev/null || shasum -a 256 "$ASSET"
